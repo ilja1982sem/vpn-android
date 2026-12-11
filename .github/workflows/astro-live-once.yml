@@ -1,4 +1,4 @@
-name: Live AstroProxy Moscow Tula Ryazan pilot
+name: Live AstroProxy Central Russia pilot
 on:
   push:
     branches: ['gpt/one-button-android']

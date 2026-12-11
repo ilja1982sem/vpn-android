@@ -27,8 +27,30 @@ HOST = "45.81.32.196"
 PORT = 10073
 CENTRAL_TARGETS = {
     "Moscow": re.compile(r"moscow|moskva|moskov", re.I),
-    "Tula": re.compile(r"tula", re.I),
+    "Tula": re.compile(r"tula|tulsk", re.I),
     "Ryazan": re.compile(r"ryazan|riazan|rjazan", re.I),
+    "Belgorod": re.compile(r"belgorod", re.I),
+    "Bryansk": re.compile(r"bryansk|briansk", re.I),
+    "Vladimir": re.compile(r"vladimir", re.I),
+    "Voronezh": re.compile(r"voronezh", re.I),
+    "Ivanovo": re.compile(r"ivanovo", re.I),
+    "Kaluga": re.compile(r"kaluga", re.I),
+    "Kostroma": re.compile(r"kostroma", re.I),
+    "Kursk": re.compile(r"kursk", re.I),
+    "Lipetsk": re.compile(r"lipetsk", re.I),
+    "Oryol": re.compile(r"oryol|orel|orlov|orël", re.I),
+    "Smolensk": re.compile(r"smolensk", re.I),
+    "Tambov": re.compile(r"tambov", re.I),
+    "Tver": re.compile(r"tver", re.I),
+    "Yaroslavl": re.compile(r"yaroslavl|iaroslavl", re.I),
+    "Nizhny Novgorod": re.compile(r"nizhny novgorod|nizhniy novgorod|nizhegorod", re.I),
+    "Penza": re.compile(r"penza", re.I),
+    "Mordovia": re.compile(r"mordov", re.I),
+    "Chuvashia": re.compile(r"chuvash", re.I),
+    "Mari El": re.compile(r"mariy.el|mari.el", re.I),
+    "Saratov": re.compile(r"saratov", re.I),
+    "Samara": re.compile(r"samara", re.I),
+    "Kirov": re.compile(r"kirov", re.I),
 }
 
 def command(args, data=None, timeout=30):
@@ -58,8 +80,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--count", type=int, default=3)
     p.add_argument("--interval", type=float, default=3, help="Delay between rotation verification polls")
+    p.add_argument("--rotation-min", type=float, default=35, help="Minimum seconds between provider rotation requests")
     p.add_argument("--max-attempts", type=int, default=12)
-    p.add_argument("--central-only", action="store_true", help="Target Moscow, Tula, Ryazan only")
+    p.add_argument("--central-only", action="store_true", help="Central Federal District and neighboring central European regions")
     p.add_argument("--allow-same-region", action="store_true", help="Permit additional unique IPs in previously tested regions")
     p.add_argument("--host", default=HOST)
     p.add_argument("--port", type=int, default=PORT)
@@ -174,6 +197,7 @@ def main():
     last = None
     stop()
     ad("shell", "-T", f"run-as {PKG} sh -c 'mkdir -p files; cat > files/astro-pilot.json'", data=payload)
+    last_rotation_request = None
     try:
         for attempt in range(1, a.max_attempts+1):
             if len(seen) >= a.count:
@@ -182,6 +206,11 @@ def main():
             stop()
             try:
                 if attempt > 1:
+                    if last_rotation_request is not None:
+                        remaining = a.rotation_min - (time.monotonic() - last_rotation_request)
+                        if remaining > 0:
+                            time.sleep(remaining)
+                    last_rotation_request = time.monotonic()
                     https(rotation, 16384, rotation_endpoint=a.port)
                     time.sleep(a.interval)
                 before = geo()
@@ -194,7 +223,7 @@ def main():
                         before = geo()
             except urllib.error.HTTPError as e:
                 retry_header = e.headers.get('Retry-After', '') if e.headers else ''
-                delay = min(120, max(a.interval, int(retry_header))) if retry_header.isdigit() else 30
+                delay = min(120, max(a.interval, int(retry_header))) if retry_header.isdigit() else 35
                 record({'attempt': attempt, 'status': 'ROTATION_HTTP_ERROR', 'http_status': e.code, 'retry_after_s': delay})
                 e.close()
                 if e.code in (401, 403, 404):
