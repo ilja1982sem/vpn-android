@@ -9,6 +9,7 @@ import datetime
 import getpass
 import ipaddress
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -30,13 +31,17 @@ def command(args, data=None, timeout=30):
         raise RuntimeError("Command failed: " + pathlib.Path(args[0]).name)
     return r.stdout.decode("utf-8", errors="replace")
 
-def https(url, max_bytes=524288):
+def https(url, max_bytes=524288, rotation_endpoint=None):
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username:
-        raise ValueError("Expected HTTPS URL")
+    valid_rotation = (rotation_endpoint is not None and parsed.scheme == "http"
+                      and parsed.hostname == "node-ru-7.astroproxy.com"
+                      and parsed.port == rotation_endpoint and parsed.path == "/api/changeIP"
+                      and bool(urllib.parse.parse_qs(parsed.query).get("apiToken")))
+    if (parsed.scheme != "https" and not valid_rotation) or not parsed.hostname or parsed.username:
+        raise ValueError("Unexpected URL scheme or rotation endpoint")
     with urllib.request.build_opener(NoRedirect()).open(url, timeout=15) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
@@ -47,7 +52,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--count", type=int, default=3)
     p.add_argument("--interval", type=float, default=30)
-    p.add_argument("--max-attempts", type=int, default=30)
+    p.add_argument("--max-attempts", type=int, default=12)
     p.add_argument("--allow-same-region", action="store_true", help="Permit additional unique IPs in previously tested regions")
     p.add_argument("--host", default=HOST)
     p.add_argument("--port", type=int, default=PORT)
@@ -80,13 +85,17 @@ def main():
         ad("install", "-r", "-g", a.probe_apk, timeout=180)
     ad("shell", "run-as", PKG, "id")
     ad("shell", "pm", "path", "net.mariweb.vpnprobe")
-    subscription = getpass.getpass("VPN subscription HTTPS URL: ")
-    rotation = getpass.getpass("AstroProxy IP change HTTPS URL: ")
+    private = json.loads(os.environ["ASTRO_TEST_INPUT"]) if os.environ.get("ASTRO_TEST_INPUT") else {}
+    if private:
+        if not all(private.get(k) for k in ("subscription_url", "rotation_url", "proxy_user", "proxy_password")):
+            raise ValueError("Incomplete private test input")
+    subscription = private.get("subscription_url") or getpass.getpass("VPN subscription HTTPS URL: ")
+    rotation = private.get("rotation_url") or getpass.getpass("AstroProxy IP change URL: ")
     astro = {"host": a.host, "port": a.port}
     auth = []
-    if a.auth:
-        astro["user"] = input("AstroProxy login: ")
-        astro["password"] = getpass.getpass("AstroProxy password: ")
+    if a.auth or private.get("proxy_user"):
+        astro["user"] = private.get("proxy_user") or input("AstroProxy login: ")
+        astro["password"] = private.get("proxy_password") or getpass.getpass("AstroProxy password: ")
         auth = ["--proxy-user", astro["user"] + ":" + astro["password"]]
     profile = json.loads(https(subscription))
     payload = json.dumps({"profile": profile, "astro": astro}).encode()
@@ -155,7 +164,7 @@ def main():
     cities = set()
     regions = set()
     passed = failed = uncertain = 0
-    last = geo()["ip"]
+    last = None
     stop()
     ad("shell", "-T", f"run-as {PKG} sh -c 'mkdir -p files; cat > files/astro-pilot.json'", data=payload)
     try:
@@ -165,8 +174,9 @@ def main():
             # Close existing tunnel before rotating the residential endpoint.
             stop()
             try:
-                https(rotation, 16384)
-                time.sleep(a.interval)
+                if attempt > 1:
+                    https(rotation, 16384, rotation_endpoint=a.port)
+                    time.sleep(a.interval)
                 before = geo()
             except Exception as e:
                 record({"attempt": attempt, "status": "ROTATION_OR_GEO_FAILED", "error": type(e).__name__})

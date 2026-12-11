@@ -2,6 +2,11 @@ name: Android pilot build and emulator smoke test
 
 on:
   workflow_dispatch:
+    inputs:
+      live_astro:
+        description: Run three-region live Android test using repository secret
+        type: boolean
+        default: false
   push:
     branches: ['gpt/one-button-android']
 
@@ -14,7 +19,7 @@ concurrency:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -76,6 +81,7 @@ jobs:
           sdkmanager --install emulator 'system-images;android-35;google_apis;x86_64'
           echo no | avdmanager create avd --force -n pilot -k 'system-images;android-35;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd pilot -accel "$EMULATOR_ACCEL" -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+          trap 'tail -n 100 /tmp/emulator.log || true' ERR
           timeout 900 adb wait-for-device
           timeout 900 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
           adb shell input keyevent 82
@@ -88,9 +94,22 @@ jobs:
             adb shell cat /sdcard/pilot.xml > /tmp/pilot.xml
             if grep -Fq 'Cloud VPN' /tmp/pilot.xml && grep -Fq 'Подключить' /tmp/pilot.xml; then
               echo 'PASS: one-button screen visible'
-              exit 0
+              break
             fi
             sleep 2
           done
-          echo 'FAIL: expected one-button screen not found'
-          exit 1
+          grep -Fq 'Cloud VPN' /tmp/pilot.xml && grep -Fq 'Подключить' /tmp/pilot.xml
+      - name: Live AstroProxy Android test (3 regions)
+        if: github.event_name == 'workflow_dispatch' && inputs.live_astro
+        env:
+          ASTRO_TEST_INPUT: ${{ secrets.ASTRO_TEST_INPUT }}
+        shell: bash
+        run: |
+          set -eu
+          test -n "$ASTRO_TEST_INPUT"
+          apk=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64*.apk' -print -quit)
+          probe=$(find V2rayNG/vpnprobe/build/outputs/apk/debug -name '*.apk' -print -quit)
+          adb install -r -g "$apk"
+          adb install -r -g "$probe"
+          adb shell appops set net.mariweb.vpn ACTIVATE_VPN allow
+          python3 scripts/astro-android-test.py --count 3 --max-attempts 12 --interval 30
