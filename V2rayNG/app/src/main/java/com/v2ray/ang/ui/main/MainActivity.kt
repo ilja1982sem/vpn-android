@@ -101,28 +101,7 @@ class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
-        MainScreen(
-            mainViewModel = mainViewModel,
-            onAction = { action ->
-                when (action) {
-                    MainAction.ToggleService -> handleFabAction()
-                    MainAction.TestCurrentServer -> handleLayoutTestClick()
-                    MainAction.ImportQRcode -> importQRcode()
-                    MainAction.ImportClipboard -> importClipboard()
-                    MainAction.ImportConfigLocal -> importConfigLocal()
-                    is MainAction.ImportManually -> importManually(action.type)
-                    MainAction.RestartService -> LauncherManager.restartServiceOrStart(this, ::requestServiceStart)
-                    MainAction.LocateSelectedServer -> mainViewModel.triggerLocateSelectedServer()
-                    is MainAction.SelectServer -> setSelectServer(action.guid)
-                    is MainAction.EditServer -> editServer(action.guid, action.profile)
-                    is MainAction.ShareClipboard -> shareToClipboard(action.guid)
-                    is MainAction.ShareFullContent -> shareFullContentAsync(action.guid)
-                    is MainAction.OpenSubscriptionLink -> openSubscriptionLink(action.url)
-                    else -> mainViewModel.onAction(action)
-                }
-            },
-            onNavigate = { route -> navigateTo(route) },
-        )
+        OneButtonScreen(mainViewModel = mainViewModel, onToggle = ::handleFabAction)
     }
 
     private fun shareToClipboard(guid: String): Boolean =
@@ -170,9 +149,27 @@ class MainActivity : HelperBaseComponentActivity() {
         if (mainViewModel.uiState.value.isRunning) {
             LauncherManager.stopService(this)
         } else {
-            requestServiceStart()
+            if (preparingProfile) return
+            preparingProfile = true
+            lifecycleScope.launch {
+                try {
+                    val ready = withContext(Dispatchers.IO) {
+                        com.v2ray.ang.handler.ManagedBootstrap.ensureProfile(this@MainActivity)
+                    }
+                    if (ready) {
+                        mainViewModel.refreshSelectedGuid()
+                        requestServiceStart()
+                    } else {
+                        toastError(R.string.toast_config_file_invalid)
+                    }
+                } finally {
+                    preparingProfile = false
+                }
+            }
         }
     }
+
+    private var preparingProfile = false
 
     private fun requestServiceStart() {
         if (!SettingsManager.isVpnMode()) {

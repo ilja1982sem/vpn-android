@@ -67,3 +67,6 @@ V2rayNG/app/google-services.json
 # Ignore OS-specific files
 Thumbs.db
 .DS_Store
+
+# Private deployment profile (never commit credentials)
+/V2rayNG/app/src/main/assets/managed-profile.json
