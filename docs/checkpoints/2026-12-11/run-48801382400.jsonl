@@ -1,0 +1,12 @@
+{"attempt":1,"status":"ROTATION_OR_GEO_FAILED","error":"RuntimeError"}
+{"attempt":2,"city":"Naberezhnyye Chelny","region":"Tatarstan Republic","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":3,"timestamp":"2026-12-11T14:23:52.542724+00:00","city":"Samara","region":"Samara Oblast","country":"RU","status":"PASS","stage":"probe_complete","android":{"vpn":true,"dns_resolution":{"www.google.com":true,"www.youtube.com":true,"web.telegram.org":true},"checks":{"exit":{"http":200,"ip":"217.160.191.176","ms":1338},"google":{"http":204,"ms":1112},"youtube":{"http":200,"ms":2428},"telegram":{"http":200,"ms":1102},"neutral":{"http":200,"ms":3256}}}}
+{"attempt":4,"city":"Perm","region":"Perm Krai","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":5,"city":"Saint Petersburg","region":"St. Petersburg","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":6,"city":"Perm","region":"Perm Krai","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":7,"city":"Saint Petersburg","region":"St. Petersburg","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":8,"city":"Krasnodar","region":"Krasnodar Krai","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":9,"timestamp":"2026-12-11T14:27:23.073035+00:00","city":"Kursk","region":"Kursk Oblast","country":"RU","status":"FAIL","stage":"independent_network_probe","error":"TimeoutExpired"}
+{"attempt":10,"city":"Omsk","region":"Omsk Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":11,"timestamp":"2026-12-11T14:30:00.754707+00:00","city":"Nizhniy Novgorod","region":"Nizhny Novgorod Oblast","country":"RU","status":"PASS","stage":"probe_complete","android":{"vpn":true,"dns_resolution":{"www.google.com":true,"www.youtube.com":true,"web.telegram.org":true},"checks":{"exit":{"http":200,"ip":"217.160.191.176","ms":1302},"google":{"http":204,"ms":1448},"youtube":{"http":200,"ms":3033},"telegram":{"http":200,"ms":1463},"neutral":{"http":200,"ms":3374}}}}
+{"summary":true,"target":3,"unique_tested":3,"passed":2,"failed":1,"unstable_attempts":0,"cities":["Kursk","Nizhniy Novgorod","Samara"],"regions":["Kursk","Nizhny Novgorod","Samara"],"complete":true,"dns_leak_proven_absent":false}

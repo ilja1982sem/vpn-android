@@ -1,0 +1,31 @@
+{"attempt":1,"city":"Ulan-Ude","region":"Buryatiya Republic","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":2,"city":"Tomsk","region":"Tomsk Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":3,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":4,"city":"Voronezh","region":"Voronezh Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":5,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":6,"city":"Bryansk","region":"Bryansk Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":7,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":8,"city":"Chelyabinsk","region":"Chelyabinsk","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":9,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":10,"city":"Nizhniy Novgorod","region":"Nizhny Novgorod Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":11,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":12,"city":"Kirov","region":"Kirov Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":13,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":14,"city":"Penza","region":"Penza Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":15,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":16,"city":"Naberezhnyye Chelny","region":"Tatarstan Republic","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":17,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":18,"city":"Tyumen","region":"Tyumen Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":19,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":20,"city":"Yoshkar-Ola","region":"Mariy-El Republic","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":21,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":22,"city":"Saint Petersburg","region":"St. Petersburg","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":23,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":24,"city":"Nizhniy Novgorod","region":"Nizhny Novgorod Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":25,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":26,"city":"Saratov","region":"Saratov Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":27,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":28,"city":"Samara","region":"Samara Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"attempt":29,"status":"ROTATION_OR_GEO_FAILED","error":"HTTPError"}
+{"attempt":30,"city":"Samara","region":"Samara Oblast","country":"RU","status":"OUTSIDE_TARGET_REGIONS"}
+{"summary":true,"target":3,"unique_tested":0,"passed":0,"failed":0,"unstable_attempts":0,"cities":[],"regions":[],"complete":false,"dns_leak_proven_absent":false}
