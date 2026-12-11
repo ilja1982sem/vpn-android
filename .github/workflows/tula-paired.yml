@@ -1,0 +1,167 @@
+name: Tula - paired QuanticData and Xray
+on:
+  push:
+    branches: ['gpt/one-button-android-diagnostics-20261211']
+    paths: ['.github/workflows/tula-paired.yml']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Generate ephemeral key
+        id: key
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import os,pathlib
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          k=X25519PrivateKey.generate()
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          root.joinpath('ru-private-key').write_bytes(k.private_bytes(serialization.Encoding.Raw,serialization.PrivateFormat.Raw,serialization.NoEncryption()))
+          public=k.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw).hex()
+          root.joinpath('ru-public-key.txt').write_text(public)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('public='+public+'\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ru-key-${{ steps.key.outputs.public }}
+          path: ${{ runner.temp }}/ru-public-key.txt
+          retention-days: 1
+      - name: Run paired network tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from urllib.parse import quote
+          import base64, pathlib, time, urllib.request, urllib.error
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+          from cryptography.hazmat.primitives import hashes
+          run = os.environ['GITHUB_RUN_ID']
+          token = os.environ.pop('GH_TOKEN')
+          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/contents/.github/diagnostic-input/' + run + '.json?ref=gpt/one-button-android-diagnostics-20261211'
+          request = urllib.request.Request(url, headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Cache-Control':'no-cache'})
+          keyfile = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ru-private-key'
+          raw = ''
+          for i in range(90):
+              try:
+                  with urllib.request.urlopen(request, timeout=10) as response:
+                      obj = json.loads(base64.b64decode(json.load(response)['content']))
+                  priv = X25519PrivateKey.from_private_bytes(keyfile.read_bytes())
+                  shared = priv.exchange(X25519PublicKey.from_public_bytes(bytes.fromhex(obj['sender'])))
+                  key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b'ru-baseline-v1').derive(shared)
+                  raw = AESGCM(key).decrypt(bytes.fromhex(obj['nonce']),bytes.fromhex(obj['ciphertext']),run.encode()).decode()
+                  break
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      print('Encrypted transfer HTTP failure:',e.code)
+                      sys.exit(3)
+              except Exception as e:
+                  print('Encrypted transfer failure:',type(e).__name__)
+                  sys.exit(3)
+              time.sleep(4)
+          keyfile.unlink(missing_ok=True)
+          print('Encrypted input received:',bool(raw),flush=True)
+          if not raw:
+              print('SETUP_BLOCKED: encrypted input not received.')
+              sys.exit(3)
+          import copy, socket, hashlib, zipfile
+          try:
+              v=json.loads(raw)
+              host=v['proxy_host']; port=int(v['proxy_port'])
+              user=v['proxy_user']; password=v['proxy_password']; sub=v['subscription_url']
+              if host != 'residentialboson.quanticdata.io' or port != 12000 or not sub.startswith('https://'):
+                  raise ValueError()
+              for secret in (user,password,sub,quote(user,safe=''),quote(password,safe='')):
+                  print('::add-mask::'+secret,flush=True)
+              proxy='socks5h://'+quote(user,safe='')+':'+quote(password,safe='')+'@'+host+':'+str(port)
+          except Exception as e:
+              print('INPUT_INVALID',type(e).__name__); sys.exit(3)
+          env={k:val for k,val in os.environ.items() if not k.lower().endswith('_proxy')}
+          targets=[('yandex','https://yandex.ru/robots.txt'),('youtube','https://www.youtube.com/robots.txt'),('chatgpt','https://chatgpt.com/')]
+          def record(row):
+              print(json.dumps(row),flush=True)
+              with open('tula-results.jsonl','a') as f: f.write(json.dumps(row)+'\n')
+          def check(mode,name,url,endpoint,geo=False):
+              fmt='\n%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{size_download}'
+              local=dict(env,https_proxy=endpoint,no_proxy='')
+              row=dict(mode=mode,target=name,utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
+              try:
+                  r=subprocess.run(['curl','-q','--silent','--show-error','--connect-timeout','8','--max-time','15','--max-filesize','131072','--write-out',fmt,'--user-agent','Mozilla/5.0 (compatible; NetworkDiagnostic/1.0)',url],env=local,capture_output=True,timeout=20)
+                  body,_,tail=r.stdout.rpartition(b'\n')
+                  vals=tail.split()
+                  row['curl_exit']=r.returncode
+                  if len(vals)==7:
+                      row['http']=int(vals[0]); row.update({k:round(float(n)*1000) for k,n in zip(('dns_ms','tcp_ms','tls_ms','ttfb_ms','total_ms'),vals[1:6])}); row['bytes']=int(float(vals[6]))
+                  if geo and row.get('http')==200:
+                      obj=json.loads(body); row['geo']={k:obj.get(k) for k in ('ip','city','region','country','org')}
+                  row['status']='HTTP_RESPONSE' if row.get('http',0) else 'NETWORK_FAIL'
+              except Exception as e: row['error']=type(e).__name__
+              record(row); return row
+          g=check('direct','geo_before','https://ipinfo.io/json',proxy,True)
+          direct=[check('direct',name,url,proxy) for name,url in targets]
+          g2=check('direct','geo_after','https://ipinfo.io/json',proxy,True)
+          if g.get('geo',{}).get('city','').lower()!='tula' or g.get('geo',{}).get('country')!='RU' or g.get('geo',{}).get('ip')!=g2.get('geo',{}).get('ip') or not (200<=direct[0].get('http',0)<400):
+              record({'mode':'vpn','status':'SKIPPED','reason':'baseline or Tula IP stability not confirmed'});sys.exit(4)
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'paired-xray'
+          root.mkdir(mode=0o700,exist_ok=True)
+          proc=None
+          try:
+              with urllib.request.urlopen(sub,timeout=20) as response:
+                  profile=json.loads(response.read(524289))
+              cfg=copy.deepcopy(profile[0] if isinstance(profile,list) else profile)
+              out=next(x for x in cfg['outbounds'] if x.get('protocol')=='vless')
+              out['tag']='proxy';out['streamSettings'].setdefault('sockopt',{})['dialerProxy']='quantic-test'
+              cfg['outbounds']=[out,{'tag':'quantic-test','protocol':'socks','settings':{'servers':[{'address':host,'port':port,'users':[{'user':user,'pass':password}]}]}}]
+              cfg['inbounds']=[{'tag':'socks','listen':'127.0.0.1','port':10980,'protocol':'socks','settings':{'auth':'noauth','udp':False}}]
+              cfg['routing']={'domainStrategy':'AsIs','rules':[{'type':'field','network':'tcp,udp','outboundTag':'proxy'}]}
+              cfg.pop('fakedns',None);cfg['log']={'loglevel':'warning'}
+              release='https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip'
+              z=root/'xray.zip'
+              for suffix in ('','.dgst'):
+                  subprocess.run(['curl','-fsSL','--max-time','90',release+suffix,'-o',str(z)+suffix],check=True,capture_output=True)
+              import re
+              hashes=re.findall(r'(?i)\b[0-9a-f]{64}\b',(root/'xray.zip.dgst').read_text())
+              if hashlib.sha256(z.read_bytes()).hexdigest().lower() not in [h.lower() for h in hashes]:raise ValueError('checksum')
+              with zipfile.ZipFile(z) as archive:
+                  for name in ('xray','geoip.dat','geosite.dat'):
+                      if name in archive.namelist():archive.extract(name,root)
+              binary=root/'xray';binary.chmod(0o700)
+              path=root/'config.json';path.write_text(json.dumps(cfg));path.chmod(0o600)
+              test=subprocess.run([str(binary),'run','-test','-config',str(path)],capture_output=True,timeout=15,cwd=root)
+              if test.returncode:raise ValueError('config rejected')
+              proc=subprocess.Popen([str(binary),'run','-config',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=root)
+              time.sleep(2)
+              if proc.poll() is not None:raise RuntimeError('core exited')
+              ep='socks5h://127.0.0.1:10980'
+              check('vpn','geo','https://ipinfo.io/json',ep,True)
+              for name,url in targets:check('vpn',name,url,ep)
+              g3=check('direct','geo_final','https://ipinfo.io/json',proxy,True)
+              record({'summary':True,'same_ip':g3.get('geo',{}).get('ip')==g.get('geo',{}).get('ip')})
+          except Exception as e:
+              record({'mode':'vpn','status':'SETUP_BLOCKED','error':type(e).__name__});sys.exit(3)
+          finally:
+              if proc:
+                  proc.terminate()
+                  try:proc.wait(timeout=5)
+                  except subprocess.TimeoutExpired:proc.kill()
+              import shutil
+              shutil.rmtree(root,ignore_errors=True)
+          PY
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tula-paired-results
+          path: tula-results.jsonl
+          if-no-files-found: ignore
+          retention-days: 3
