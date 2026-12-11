@@ -24,6 +24,11 @@ ACT = PKG + "/com.v2ray.ang.ui.main.MainActivity"
 PROBE = "net.mariweb.vpnprobe/.Probe"
 HOST = "45.81.32.196"
 PORT = 10073
+CENTRAL_TARGETS = {
+    "Moscow": re.compile(r"moscow|moskva|moskov", re.I),
+    "Tula": re.compile(r"tula", re.I),
+    "Ryazan": re.compile(r"ryazan|riazan|rjazan", re.I),
+}
 
 def command(args, data=None, timeout=30):
     r = subprocess.run(args, input=data, capture_output=True, timeout=timeout)
@@ -53,6 +58,7 @@ def main():
     p.add_argument("--count", type=int, default=3)
     p.add_argument("--interval", type=float, default=30)
     p.add_argument("--max-attempts", type=int, default=12)
+    p.add_argument("--central-only", action="store_true", help="Target Moscow, Tula, Ryazan only")
     p.add_argument("--allow-same-region", action="store_true", help="Permit additional unique IPs in previously tested regions")
     p.add_argument("--host", default=HOST)
     p.add_argument("--port", type=int, default=PORT)
@@ -191,14 +197,21 @@ def main():
                     or not re.search(a.operator, before.get("org") or "", re.I)):
                 record({"attempt": attempt, "status": "WRONG_OR_UNVERIFIED_LOCATION", **before})
                 continue
-            if not a.allow_same_region and (before["region"] in regions or before["city"] in cities):
+            target_region = next((name for name, pattern in CENTRAL_TARGETS.items() if pattern.search(before["region"])), None) if a.central_only else before["region"]
+            if target_region is None:
+                record({"attempt": attempt, "status": "OUTSIDE_TARGET_REGIONS", **before})
+                continue
+            if not a.allow_same_region and (target_region in regions or before["city"] in cities):
                 record({"attempt": attempt, "status": "REGION_OR_CITY_ALREADY_TESTED", **before})
                 continue
             row = {"attempt": attempt, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    **before}
             try:
+                row["stage"] = "start_vpn"
                 start()
+                row["stage"] = "independent_network_probe"
                 row["android"] = probe()
+                row["stage"] = "probe_complete"
             except Exception as e:
                 row["error"] = type(e).__name__
             finally:
@@ -215,13 +228,13 @@ def main():
             else:
                 seen.add(ip)
                 cities.add(before["city"])
-                regions.add(before["region"])
+                regions.add(target_region)
                 ok = assess(row.get("android", {}))
                 row["status"] = "PASS" if ok else "FAIL"
                 passed += int(ok)
                 failed += int(not ok)
             record(row)
-            if row["status"] == "FAIL" and len(seen) == 1:
+            if row["status"] == "FAIL" and len(seen) == 1 and not a.central_only:
                 print("First Android test failed; stopping before spending more proxy traffic.", flush=True)
                 break
     finally:
@@ -233,6 +246,7 @@ def main():
     record({"summary": True, "target": a.count, "unique_tested": len(seen),
             "passed": passed, "failed": failed, "unstable_attempts": uncertain,
             "cities": sorted(cities), "regions": sorted(regions),
+            "central_only": a.central_only,
             "complete": len(seen) == a.count, "dns_leak_proven_absent": False})
     return 0 if len(seen) == a.count and failed == 0 else 1
 

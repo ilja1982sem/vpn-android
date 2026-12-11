@@ -1,4 +1,4 @@
-name: Live AstroProxy Android three-region pilot
+name: Live AstroProxy Moscow Tula Ryazan pilot
 on:
   push:
     branches: ['gpt/one-button-android']
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
