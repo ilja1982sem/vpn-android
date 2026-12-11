@@ -1,0 +1,81 @@
+name: Russian sites - AstroProxy baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: ['gpt/one-button-android-diagnostics-20261211']
+    paths: ['.github/workflows/ru-baseline.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ru-baseline
+  cancel-in-progress: false
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run bounded Russian HTTPS controls
+        env:
+          ASTRO_TEST_INPUT: ${{ secrets.ASTRO_TEST_INPUT }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from urllib.parse import quote
+          raw = os.environ.pop('ASTRO_TEST_INPUT', '')
+          if not raw:
+              print('SETUP_BLOCKED: ASTRO_TEST_INPUT is not configured for this workflow.')
+              sys.exit(3)
+          try:
+              v = json.loads(raw)
+              user, password = v['proxy_user'], v['proxy_password']
+              if not isinstance(user,str) or not isinstance(password,str) or not user or not password:
+                  raise ValueError()
+              proxy = 'socks5h://' + quote(user,safe='') + ':' + quote(password,safe='') + '@node-ru-7.astroproxy.com:10073'
+          except (ValueError, KeyError, TypeError):
+              print('SETUP_BLOCKED: invalid private proxy input.')
+              sys.exit(3)
+          env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')}
+          env['BASELINE_PROXY'] = proxy
+          env['https_proxy'] = proxy
+          env['no_proxy'] = ''
+          def geo():
+              r = subprocess.run(['curl','-q','--silent','--fail','--connect-timeout','8','--max-time','15','--max-filesize','16384','https://ipinfo.io/json'],env=env,capture_output=True,text=True,timeout=20)
+              if r.returncode:
+                  return None
+              try:
+                  return json.loads(r.stdout)
+              except ValueError:
+                  return None
+          def safe_geo(g):
+              return {k:g.get(k) for k in ('country','city','region','org')} if g else None
+          try:
+              before=geo()
+              if not before or before.get('country')!='RU' or not before.get('ip'):
+                  print('SETUP_BLOCKED: Russian proxy egress could not be verified.')
+                  sys.exit(3)
+              print('Before:',json.dumps(safe_geo(before)),flush=True)
+              r=subprocess.run([sys.executable,'scripts/ru-baseline.py','--label','astro','--repeats','3','--connect','8','--total','15','--out','ru-baseline.jsonl','--live'],env=env)
+              after=geo()
+              stable=bool(after and before.get('ip')==after.get('ip') and before.get('org')==after.get('org'))
+              evidence={'before':safe_geo(before),'after':safe_geo(after),'same_ip_and_org_at_boundaries':stable,'baseline_exit':r.returncode}
+              with open('ru-baseline-meta.json','w') as f: json.dump(evidence,f)
+              print(json.dumps(evidence),flush=True)
+              sys.exit(r.returncode if stable else 4)
+          except (OSError,subprocess.TimeoutExpired):
+              print('SETUP_BLOCKED: proxy verification unavailable.')
+              sys.exit(3)
+          PY
+      - name: Preserve nonsecret evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: russian-sites-baseline
+          path: |
+            ru-baseline.jsonl
+            ru-baseline-meta.json
+          if-no-files-found: ignore
+          retention-days: 3
