@@ -73,7 +73,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/fixture/xray"
           "$RUNNER_TEMP/fixture/xray" version
       - name: Boot Android and test actual VPN
-        uses: reactivecircus/android-emulator-runner@v2.34.0
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         env:
           ASTRO_TEST_INPUT: ${{ inputs.live_astro && secrets.ASTRO_TEST_INPUT || '' }}
           LIVE_ASTRO: ${{ inputs.live_astro || false }}
