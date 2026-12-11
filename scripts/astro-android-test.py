@@ -45,9 +45,10 @@ def https(url, max_bytes=524288):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--count", type=int, default=50)
+    p.add_argument("--count", type=int, default=3)
     p.add_argument("--interval", type=float, default=30)
-    p.add_argument("--max-attempts", type=int, default=200)
+    p.add_argument("--max-attempts", type=int, default=30)
+    p.add_argument("--allow-same-region", action="store_true", help="Permit additional unique IPs in previously tested regions")
     p.add_argument("--host", default=HOST)
     p.add_argument("--port", type=int, default=PORT)
     p.add_argument("--expected-exit", default="217.160.191.176")
@@ -180,6 +181,9 @@ def main():
                     or not re.search(a.operator, before.get("org") or "", re.I)):
                 record({"attempt": attempt, "status": "WRONG_OR_UNVERIFIED_LOCATION", **before})
                 continue
+            if not a.allow_same_region and (before["region"] in regions or before["city"] in cities):
+                record({"attempt": attempt, "status": "REGION_OR_CITY_ALREADY_TESTED", **before})
+                continue
             row = {"attempt": attempt, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    **before}
             try:
@@ -207,6 +211,9 @@ def main():
                 passed += int(ok)
                 failed += int(not ok)
             record(row)
+            if row["status"] == "FAIL" and len(seen) == 1:
+                print("First Android test failed; stopping before spending more proxy traffic.", flush=True)
+                break
     finally:
         stop()
         ad("shell", "run-as", PKG, "rm", "-f", "files/astro-pilot.json")
