@@ -56,7 +56,7 @@ def https(url, max_bytes=524288, rotation_endpoint=None):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--count", type=int, default=3)
-    p.add_argument("--interval", type=float, default=30)
+    p.add_argument("--interval", type=float, default=3, help="Delay between rotation verification polls")
     p.add_argument("--max-attempts", type=int, default=12)
     p.add_argument("--central-only", action="store_true", help="Target Moscow, Tula, Ryazan only")
     p.add_argument("--allow-same-region", action="store_true", help="Permit additional unique IPs in previously tested regions")
@@ -184,6 +184,13 @@ def main():
                     https(rotation, 16384, rotation_endpoint=a.port)
                     time.sleep(a.interval)
                 before = geo()
+                if attempt > 1:
+                    # Wait only while the provider still returns the previous IP.
+                    for poll in range(4):
+                        if before['ip'] != last:
+                            break
+                        time.sleep(a.interval)
+                        before = geo()
             except Exception as e:
                 record({"attempt": attempt, "status": "ROTATION_OR_GEO_FAILED", "error": type(e).__name__})
                 time.sleep(max(a.interval, 15))
