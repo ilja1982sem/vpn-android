@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Real Android VPN tests through rotating AstroProxy residential egress.
+Run on the PC whose public IP is authorized by AstroProxy.
+No subscription or rotation URL is stored in the repository or results.
+"""
+import argparse
+import base64
+import datetime
+import getpass
+import ipaddress
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+PKG = "net.mariweb.vpn"
+ACT = PKG + "/com.v2ray.ang.ui.main.MainActivity"
+PROBE = "net.mariweb.vpnprobe/.Probe"
+HOST = "45.81.32.196"
+PORT = 10073
+
+def command(args, data=None, timeout=30):
+    r = subprocess.run(args, input=data, capture_output=True, timeout=timeout)
+    if r.returncode:
+        raise RuntimeError("Command failed: " + pathlib.Path(args[0]).name)
+    return r.stdout.decode("utf-8", errors="replace")
+
+def https(url, max_bytes=524288):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username:
+        raise ValueError("Expected HTTPS URL")
+    with urllib.request.build_opener(NoRedirect()).open(url, timeout=15) as response:
+        body = response.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        raise ValueError("Response exceeds size limit")
+    return body
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--count", type=int, default=50)
+    p.add_argument("--interval", type=float, default=30)
+    p.add_argument("--max-attempts", type=int, default=200)
+    p.add_argument("--host", default=HOST)
+    p.add_argument("--port", type=int, default=PORT)
+    p.add_argument("--expected-exit", default="217.160.191.176")
+    p.add_argument("--operator", default=r"er.telecom|dom\.ru|ertelecom")
+    p.add_argument("--adb", default=shutil.which("adb") or "adb")
+    p.add_argument("--serial")
+    p.add_argument("--vpn-apk")
+    p.add_argument("--probe-apk")
+    p.add_argument("--out", default="astro-results.jsonl")
+    p.add_argument("--auth", action="store_true", help="Prompt for optional proxy login/password")
+    a = p.parse_args()
+    if not 1 <= a.count <= 50 or a.max_attempts < a.count or a.interval < 3:
+        p.error("count 1..50, interval >=3 seconds, max-attempts >=count")
+    ipaddress.ip_address(a.expected_exit)
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", a.host) or not 1 <= a.port <= 65535:
+        p.error("Invalid proxy endpoint")
+    output = pathlib.Path(a.out)
+    if output.exists():
+        p.error("Results path already exists; choose a fresh --out")
+    curl = shutil.which("curl.exe") or shutil.which("curl")
+    if not curl:
+        p.error("curl is required")
+    adb = [a.adb] + (["-s", a.serial] if a.serial else [])
+    def ad(*args, data=None, timeout=30):
+        return command(adb + list(args), data, timeout)
+    if a.vpn_apk:
+        ad("install", "-r", "-g", a.vpn_apk, timeout=180)
+    if a.probe_apk:
+        ad("install", "-r", "-g", a.probe_apk, timeout=180)
+    ad("shell", "run-as", PKG, "id")
+    ad("shell", "pm", "path", "net.mariweb.vpnprobe")
+    subscription = getpass.getpass("VPN subscription HTTPS URL: ")
+    rotation = getpass.getpass("AstroProxy IP change HTTPS URL: ")
+    astro = {"host": a.host, "port": a.port}
+    auth = []
+    if a.auth:
+        astro["user"] = input("AstroProxy login: ")
+        astro["password"] = getpass.getpass("AstroProxy password: ")
+        auth = ["--proxy-user", astro["user"] + ":" + astro["password"]]
+    profile = json.loads(https(subscription))
+    payload = json.dumps({"profile": profile, "astro": astro}).encode()
+    if len(payload) > 524288:
+        raise ValueError("Test profile too large")
+    def geo():
+        raw = command([curl, "--silent", "--show-error", "--fail", "--connect-timeout", "8",
+                       "--max-time", "15", "--max-filesize", "16384", "--noproxy", "localhost",
+                       "--socks5-hostname", f"{a.host}:{a.port}", *auth, "https://ipinfo.io/json"], timeout=20)
+        result = json.loads(raw)
+        ipaddress.ip_address(result["ip"])
+        return {k: result.get(k) for k in ("ip", "country", "region", "city", "org")}
+    def ui():
+        ad("shell", "uiautomator", "dump", "/sdcard/astro-ui.xml")
+        return ET.fromstring(ad("shell", "cat", "/sdcard/astro-ui.xml"))
+    def tap_label(label):
+        for node in ui().iter("node"):
+            if node.get("text") == label or node.get("content-desc") == label:
+                values = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+                if len(values) == 4:
+                    x1,y1,x2,y2 = values
+                    ad("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    return True
+        return False
+    def stop():
+        ad("shell", "am", "force-stop", PKG)
+        time.sleep(2)
+    def start():
+        ad("shell", "am", "start", "-W", "-n", ACT)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if tap_label("Подключить"):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Connect button unavailable")
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            try:
+                texts = [n.get("text") for n in ui().iter("node")]
+                if "Отключить" in texts:
+                    return
+            except Exception:
+                pass
+            time.sleep(2)
+        raise RuntimeError("VPN did not start; approve Android VPN permission on first use")
+    def probe():
+        out = ad("shell", "am", "instrument", "-w", PROBE, timeout=100)
+        m = re.search(r"probe_json_b64=([A-Za-z0-9+/=]+)", out)
+        if not m:
+            raise RuntimeError("Independent probe did not return results")
+        return json.loads(base64.b64decode(m.group(1)))
+    def assess(report):
+        checks = report.get("checks", {})
+        return (report.get("vpn") is True
+                and checks.get("exit", {}).get("ip") == a.expected_exit
+                and all(report.get("dns_resolution", {}).get(h) is True for h in
+                        ("www.google.com", "www.youtube.com", "web.telegram.org"))
+                and checks.get("google", {}).get("http") == 204
+                and all(checks.get(h, {}).get("http") == 200 for h in ("youtube", "telegram", "neutral")))
+    def record(row):
+        with output.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+    seen = set()
+    cities = set()
+    regions = set()
+    passed = failed = uncertain = 0
+    last = geo()["ip"]
+    stop()
+    ad("shell", "-T", f"run-as {PKG} sh -c 'mkdir -p files; cat > files/astro-pilot.json'", data=payload)
+    try:
+        for attempt in range(1, a.max_attempts+1):
+            if len(seen) >= a.count:
+                break
+            # Close existing tunnel before rotating the residential endpoint.
+            stop()
+            try:
+                https(rotation, 16384)
+                time.sleep(a.interval)
+                before = geo()
+            except Exception as e:
+                record({"attempt": attempt, "status": "ROTATION_OR_GEO_FAILED", "error": type(e).__name__})
+                time.sleep(max(a.interval, 15))
+                continue
+            ip = before["ip"]
+            if ip == last or ip in seen:
+                record({"attempt": attempt, "status": "DUPLICATE", **before})
+                continue
+            last = ip
+            if (before["country"] != "RU" or not before["city"] or not before["region"]
+                    or not re.search(a.operator, before.get("org") or "", re.I)):
+                record({"attempt": attempt, "status": "WRONG_OR_UNVERIFIED_LOCATION", **before})
+                continue
+            row = {"attempt": attempt, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   **before}
+            try:
+                start()
+                row["android"] = probe()
+            except Exception as e:
+                row["error"] = type(e).__name__
+            finally:
+                stop()
+            try:
+                after = geo()
+                row["ip_after"] = after["ip"]
+            except Exception:
+                row["ip_after"] = None
+            if row["ip_after"] != ip:
+                uncertain += 1
+                row["status"] = "UNSTABLE_PROXY"
+                # Do not count a run whose egress changed during the test.
+            else:
+                seen.add(ip)
+                cities.add(before["city"])
+                regions.add(before["region"])
+                ok = assess(row.get("android", {}))
+                row["status"] = "PASS" if ok else "FAIL"
+                passed += int(ok)
+                failed += int(not ok)
+            record(row)
+    finally:
+        stop()
+        ad("shell", "run-as", PKG, "rm", "-f", "files/astro-pilot.json")
+        # Clear the dedicated test APK's cached credentials. This is intentionally destructive
+        # only to the test package, not the user's other VPN applications.
+        ad("shell", "pm", "clear", PKG)
+    record({"summary": True, "target": a.count, "unique_tested": len(seen),
+            "passed": passed, "failed": failed, "unstable_attempts": uncertain,
+            "cities": sorted(cities), "regions": sorted(regions),
+            "complete": len(seen) == a.count, "dns_leak_proven_absent": False})
+    return 0 if len(seen) == a.count and failed == 0 else 1
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit("Stopped by operator.")
+    except Exception as e:
+        # Never print the exception text (it may include a private URL or proxy credentials).
+        raise SystemExit("Test aborted: " + type(e).__name__ + ". Check ADB, proxy and private inputs.")

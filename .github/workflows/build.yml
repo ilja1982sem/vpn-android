@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: android-pilot
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   smoke:
@@ -49,12 +49,14 @@ jobs:
         run: |
           test ! -e app/src/main/assets/managed-profile.json
           chmod +x gradlew
-          ./gradlew :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug '-PABI_FILTERS=x86_64;arm64-v8a' --no-daemon
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug :vpnprobe:assembleDebug '-PABI_FILTERS=x86_64;arm64-v8a' --no-daemon
       - name: Publish credential-free APKs
         uses: actions/upload-artifact@v7
         with:
           name: android-pilot-debug
-          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          path: |
+            V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+            V2rayNG/vpnprobe/build/outputs/apk/debug/*.apk
           retention-days: 1
       - name: Prepare emulator acceleration
         shell: bash

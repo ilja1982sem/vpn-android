@@ -6,6 +6,9 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
+import com.google.gson.JsonObject
+import com.google.gson.JsonArray
 
 /** A single managed profile. The deployment asset is supplied outside Git. */
 object ManagedBootstrap {
@@ -62,6 +65,49 @@ object ManagedBootstrap {
             MmkvManager.encodeSettings(AppConfig.PREF_PROXY_SHARING, false)
             MmkvManager.encodeSettings(AppConfig.PREF_APPEND_HTTP_PROXY, false)
             MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, ManagedProfilePolicy.VPN_DNS)
+            // Test-only configuration, writable via ADB run-as on a debuggable APK.
+            // Never accepted by a release build.
+            if (BuildConfig.DEBUG) {
+                val testFile = java.io.File(context.filesDir, "astro-pilot.json")
+                if (testFile.isFile) {
+                    require(testFile.length() <= 524288)
+                    val input = JsonParser.parseString(testFile.readText()).asJsonObject
+                    val normalized = JsonParser.parseString(
+                        ManagedProfilePolicy.normalize(input.get("profile").toString())
+                    ).asJsonObject
+                    val astro = input.getAsJsonObject("astro")
+                    val host = astro.get("host").asString
+                    val port = astro.get("port").asInt
+                    require(host.matches(Regex("[A-Za-z0-9.-]+")) && port in 1..65535)
+                    val outbounds = normalized.getAsJsonArray("outbounds")
+                    val stream = outbounds[0].asJsonObject.getAsJsonObject("streamSettings")
+                    val sockopt = stream.getAsJsonObject("sockopt") ?: JsonObject().also { stream.add("sockopt", it) }
+                    sockopt.addProperty("dialerProxy", "astro-test")
+                    val server = JsonObject().apply {
+                        addProperty("address", host)
+                        addProperty("port", port)
+                        if (astro.has("user")) {
+                            add("users", JsonArray().apply { add(JsonObject().apply {
+                                addProperty("user", astro.get("user").asString)
+                                addProperty("pass", astro.get("password").asString)
+                            }) })
+                        }
+                    }
+                    outbounds.add(JsonObject().apply {
+                        addProperty("tag", "astro-test")
+                        addProperty("protocol", "socks")
+                        add("settings", JsonObject().apply {
+                            add("servers", JsonArray().apply { add(server) })
+                        })
+                    })
+                    val result = AngConfigManager.importBatchConfig(normalized.toString(), "", false)
+                    require(result.first == 1)
+                    val guid = MmkvManager.decodeServerList("").single()
+                    MmkvManager.setSelectServer(guid)
+                    Log.i("ManagedVPN", "ASTRO_TEST_PROFILE_READY")
+                    return true
+                }
+            }
             val existing = MmkvManager.getSelectServer()
             if (!existing.isNullOrBlank() && !MmkvManager.decodeServerRaw(existing).isNullOrBlank()) {
                 refresh(context, existing)
