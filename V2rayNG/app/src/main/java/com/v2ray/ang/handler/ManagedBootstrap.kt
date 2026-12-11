@@ -16,6 +16,7 @@ object ManagedBootstrap {
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, false)
             MmkvManager.encodeSettings(AppConfig.PREF_PROXY_SHARING, false)
             MmkvManager.encodeSettings(AppConfig.PREF_APPEND_HTTP_PROXY, false)
+            MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, ManagedProfilePolicy.VPN_DNS)
             val existing = MmkvManager.getSelectServer()
             if (!existing.isNullOrBlank() && !MmkvManager.decodeServerRaw(existing).isNullOrBlank()) {
                 return true
@@ -28,7 +29,8 @@ object ManagedBootstrap {
             if (!profile.isJsonObject) return false
             val obj = profile.asJsonObject
             if (!obj.has("inbounds") || !obj.has("outbounds") || !obj.has("routing")) return false
-            val result = AngConfigManager.importBatchConfig(obj.toString(), "", false)
+            val normalized = ManagedProfilePolicy.normalize(obj.toString())
+            val result = AngConfigManager.importBatchConfig(normalized, "", false)
             if (result.first != 1) return false
             val guid = MmkvManager.decodeServerList("").singleOrNull() ?: return false
             MmkvManager.setSelectServer(guid)

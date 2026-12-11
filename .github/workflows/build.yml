@@ -2,6 +2,8 @@ name: Android pilot build and emulator smoke test
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['gpt/one-button-android']
 
 permissions:
   contents: read
@@ -37,14 +39,23 @@ jobs:
           bash compile-hevtun.sh
           mkdir -p V2rayNG/app/libs
           cp -r libs/. V2rayNG/app/libs/
-          tag=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          tag=v26.12.11
+          git -C AndroidLibXrayLite fetch --no-tags origin refs/tags/$tag:refs/tags/$tag
+          git -C AndroidLibXrayLite checkout --detach 2588aa7d8eb8879a05ba98f263d13faf4facdaf1
+          grep -F "676eaf66f8f0" AndroidLibXrayLite/go.mod
           curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$tag/libv2ray.aar" -o V2rayNG/app/libs/libv2ray.aar
       - name: Unit tests and x86_64 debug build (no private profile)
         working-directory: V2rayNG
         run: |
           test ! -e app/src/main/assets/managed-profile.json
           chmod +x gradlew
-          ./gradlew :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug -PABI_FILTERS=x86_64 --no-daemon
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreDebug '-PABI_FILTERS=x86_64;arm64-v8a' --no-daemon
+      - name: Publish credential-free APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-pilot-debug
+          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          retention-days: 1
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

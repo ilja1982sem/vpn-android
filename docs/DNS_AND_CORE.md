@@ -1,0 +1,9 @@
+# Core and DNS baseline
+
+Verified 2026-12-11 by reading upstream Git tags and wrapper go.mod:
+- XTLS/Xray-core latest discovered release tag v26.11.9, commit 676eaf66f8f05d4d558ee7a74b4736623d3feeb9.
+- AndroidLibXrayLite v26.12.11, commit 2588aa7d8eb8879a05ba98f263d13faf4facdaf1, depends on the exact Xray commit above. CI checks the source dependency and downloads the matching release AAR. Actual native build compatibility/version remains to be verified.
+- Official configuration reference: https://xtls.github.io/en/config/dns ; https://xtls.github.io/en/config/routing ; https://xtls.github.io/en/config/outbounds/dns.html . There is no single upstream approved production configuration for this deployment.
+- Managed profile normalization retains the private VLESS/XHTTP/TLS outbound, forces all TCP/UDP via it, strips other outbounds and geo routing, binds local listeners to loopback, rejects insecure TLS, uses remote DoH for Xray internal resolutions, disables query logging. Android VPN advertises Cloudflare DNS IPs; its plain DNS packets are tunneled through VLESS, not automatically converted to DoH. All DNS record types are preserved. No dependence on direct client access to Google DNS.
+- DNS leakage is not yet demonstrated absent. Verify device DNS traffic on underlying network, IPv4/IPv6, Android Private DNS off/automatic/strict, failure and reconnection, hostname bootstrap before connection, and independent-app egress. Own application package is excluded by upstream VPN; management traffic is separate. Server may still resolve names and see DNS at VPN exit. Do not equate resolver identity with leak.
+- Public CI uses no live VPN credential or configuration; only unit tests, APK build and emulator UI smoke. A separate credential-bearing build and actual end-to-end network test are needed. Production server unchanged. One temporary branch push trigger for the authorized test; remove trigger after initial iteration if no further CI needed.
