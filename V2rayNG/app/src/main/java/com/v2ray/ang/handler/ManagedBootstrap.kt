@@ -1,12 +1,57 @@
 package com.v2ray.ang.handler
 
 import android.content.Context
+import android.util.Log
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
 
 /** A single managed profile. The deployment asset is supplied outside Git. */
 object ManagedBootstrap {
     private const val ASSET = "managed-profile.json"
+    private const val UPDATE_ASSET = "managed-update-url.txt"
+    private const val LAST_CHECK = "managed_last_check"
+    private const val CHECK_INTERVAL = 6 * 60 * 60 * 1000L
+
+    private fun refresh(context: Context, guid: String) {
+        val now = System.currentTimeMillis()
+        if (now - MmkvManager.decodeSettingsLong(LAST_CHECK, 0L) in 0 until CHECK_INTERVAL) return
+        MmkvManager.encodeSettings(LAST_CHECK, now)
+        try {
+            val url = URL(context.assets.open(UPDATE_ASSET).bufferedReader().use { it.readText().trim() })
+            require(url.protocol == "https" && url.userInfo == null)
+            val connection = url.openConnection() as HttpsURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 4000
+                connection.readTimeout = 4000
+                require(connection.responseCode == 200)
+                val bytes = connection.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(out.size() + count <= 524288)
+                        out.write(buffer, 0, count)
+                    }
+                    out.toByteArray()
+                }
+                require(bytes.size <= 524288)
+                val normalized = ManagedProfilePolicy.normalize(bytes.toString(Charsets.UTF_8))
+                // Stage an update, retaining the previous raw profile for recovery.
+                val old = MmkvManager.decodeServerRaw(guid) ?: return
+                if (old != normalized) {
+                    MmkvManager.encodeSettings("managed_previous_profile", old)
+                    MmkvManager.encodeServerRaw(guid, normalized)
+                    Log.i("ManagedVPN", "CONFIG_UPDATED")
+                }
+            } finally { connection.disconnect() }
+        } catch (_: Exception) {
+            Log.w("ManagedVPN", "CONFIG_REFRESH_FAILED_CACHE_RETAINED")
+        }
+    }
 
     fun ensureProfile(context: Context): Boolean {
         return try {
@@ -19,6 +64,7 @@ object ManagedBootstrap {
             MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, ManagedProfilePolicy.VPN_DNS)
             val existing = MmkvManager.getSelectServer()
             if (!existing.isNullOrBlank() && !MmkvManager.decodeServerRaw(existing).isNullOrBlank()) {
+                refresh(context, existing)
                 return true
             }
             val raw = context.assets.open(ASSET).bufferedReader().use { it.readText() }
@@ -34,8 +80,11 @@ object ManagedBootstrap {
             if (result.first != 1) return false
             val guid = MmkvManager.decodeServerList("").singleOrNull() ?: return false
             MmkvManager.setSelectServer(guid)
+            MmkvManager.encodeSettings(LAST_CHECK, System.currentTimeMillis())
+            Log.i("ManagedVPN", "CONFIG_BOOTSTRAP_OK")
             true
         } catch (_: Exception) {
+            Log.w("ManagedVPN", "CONFIG_BOOTSTRAP_FAILED")
             false
         }
     }

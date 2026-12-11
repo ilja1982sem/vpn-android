@@ -70,3 +70,7 @@ Thumbs.db
 
 # Private deployment profile (never commit credentials)
 /V2rayNG/app/src/main/assets/managed-profile.json
+
+/V2rayNG/app/src/main/assets/managed-update-url.txt
+*.jks
+*.keystore

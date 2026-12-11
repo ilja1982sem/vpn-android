@@ -1,0 +1,85 @@
+name: Private signed Android pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-android-pilot
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Native dependencies
+        shell: bash
+        run: |
+          sdkmanager --install 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/. V2rayNG/app/libs/
+          tag=v26.12.11
+          git -C AndroidLibXrayLite fetch --no-tags origin refs/tags/$tag:refs/tags/$tag
+          git -C AndroidLibXrayLite checkout --detach 2588aa7d8eb8879a05ba98f263d13faf4facdaf1
+          grep -F "676eaf66f8f0" AndroidLibXrayLite/go.mod
+          curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$tag/libv2ray.aar" -o V2rayNG/app/libs/libv2ray.aar
+      - name: Provision private input
+        shell: bash
+        env:
+          PILOT_BUILD_INPUT: ${{ secrets.PILOT_BUILD_INPUT }}
+        run: |
+          set -eu
+          umask 077
+          python3 scripts/provision-pilot.py
+      - name: Sign release APK
+        shell: bash
+        working-directory: V2rayNG
+        run: |
+          set -eu
+          chmod +x gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:assemblePlaystoreRelease -PABI_FILTERS=arm64-v8a --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/pilot.jks" \
+            -Pandroid.injected.signing.store.password="$PILOT_KEY_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=pilot \
+            -Pandroid.injected.signing.key.password="$PILOT_KEY_PASSWORD"
+      - name: Verify and encrypt administrator bundle
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          mkdir -p "$RUNNER_TEMP/pilot-bundle"
+          apk=$(find V2rayNG/app/build/outputs/apk/playstore/release -name '*arm64-v8a*.apk' -print -quit)
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          cp "$apk" "$RUNNER_TEMP/pilot-bundle/Cloud-VPN-arm64.apk"
+          cp "$RUNNER_TEMP/pilot.jks" "$RUNNER_TEMP/pilot-bundle/signing-key.jks"
+          printf '%s' "$PILOT_KEY_PASSWORD" > "$RUNNER_TEMP/pilot-bundle/signing-password.txt"
+          cd "$RUNNER_TEMP/pilot-bundle"
+          sha256sum Cloud-VPN-arm64.apk > SHA256SUMS
+          7z a -t7z -mhe=on -p"$PILOT_ARCHIVE_PASSWORD" "$RUNNER_TEMP/Cloud-VPN-private.7z" ./*
+      - name: Upload encrypted bundle only
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cloud-VPN-private
+          path: ${{ runner.temp }}/Cloud-VPN-private.7z
+          if-no-files-found: error
+          retention-days: 1
