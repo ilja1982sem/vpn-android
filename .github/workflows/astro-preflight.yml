@@ -1,0 +1,42 @@
+name: AstroProxy connectivity preflight
+on:
+  push:
+    branches: ['gpt/one-button-android']
+    paths: ['.github/workflows/astro-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check provider TCP and SOCKS5 authentication negotiation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, socket, time
+          success = False
+          for host in ('node-ru-7.astroproxy.com', '45.81.32.196'):
+              row = {'host':host,'port':10073,'tcp':False}
+              try:
+                  start = time.monotonic()
+                  with socket.create_connection((host,10073),timeout=8) as s:
+                      row['tcp'] = True
+                      row['connect_ms'] = round((time.monotonic()-start)*1000)
+                      s.settimeout(8)
+                      s.sendall(bytes([5,2,0,2]))
+                      response = b''
+                      while len(response)<2:
+                          part = s.recv(2-len(response))
+                          if not part: break
+                          response += part
+                      row['socks5'] = response in (bytes([5,0]), bytes([5,2]))
+                      row['auth_method'] = {0:'none',2:'username_password',255:'rejected'}.get(response[1],'unexpected') if len(response)==2 else 'no_reply'
+                      success |= row['socks5']
+              except OSError as e:
+                  row['error'] = type(e).__name__
+              print(json.dumps(row),flush=True)
+          print(json.dumps({'preflight_passed':success,'authenticated':False,'vpn_tested':False}))
+          raise SystemExit(0 if success else 1)
+          PY
