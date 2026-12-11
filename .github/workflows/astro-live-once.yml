@@ -29,7 +29,7 @@ jobs:
           try:
               with urllib.request.urlopen(url,timeout=20) as r:
                   b=r.read(16385)
-              if len(b)>16384 or hashlib.sha256(b).hexdigest()!='fc51cf4306692e26fe6a635a742e3b95633cf316b2ad05b99f557af1bb3d7f9':
+              if len(b)>16384 or hashlib.sha256(b).hexdigest()!='fc51cf4306692e26fe6a635a742e3b95633cf316b2ad055b99f557af1bb3d7f9':
                   raise ValueError('input integrity failure')
               v=json.loads(b)
               assert all(v.get(k) for k in ('subscription_url','proxy_user','proxy_password','rotation_url'))
