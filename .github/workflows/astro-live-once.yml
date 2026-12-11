@@ -1,0 +1,80 @@
+name: Live AstroProxy Android three-region pilot
+on:
+  push:
+    branches: ['gpt/one-button-android']
+    paths: ['.github/astro-live-transfer.txt']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: astro-live-once
+  cancel-in-progress: false
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Receive one-time pilot inputs
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,urllib.request
+          p=pathlib.Path('.github/astro-live-transfer.txt')
+          url=p.read_text().strip()
+          try:
+              with urllib.request.urlopen(url,timeout=20) as r:
+                  b=r.read(16385)
+              if len(b)>16384 or hashlib.sha256(b).hexdigest()!='fc51cf4306692e26fe6a635a742e3b95633cf316b2ad05b99f557af1bb3d7f9':
+                  raise ValueError('input integrity failure')
+              v=json.loads(b)
+              assert all(v.get(k) for k in ('subscription_url','proxy_user','proxy_password','rotation_url'))
+              for value in v.values():
+                  print('::add-mask::'+value.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
+              target=pathlib.Path(os.environ['RUNNER_TEMP'])/'astro-input.json'
+              target.write_bytes(b)
+              target.chmod(0o600)
+              print('One-time pilot parameters received.')
+          except Exception as e:
+              print('Pilot input transfer failed: '+type(e).__name__)
+              raise SystemExit(1)
+          PY
+      - name: Reuse compiled APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: android-pilot-debug
+          path: pilot-apks
+          run-id: '48773188394'
+          github-token: ${{ github.token }}
+      - name: Prepare KVM
+        run: |
+          sudo modprobe kvm || true
+          sudo modprobe kvm_intel || sudo modprobe kvm_amd || true
+          if test -c /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
+      - name: Real Android VPN through AstroProxy
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 2048M
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/astro-live-ci.sh
+      - name: Delete pilot credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/astro-input.json"
+      - name: Save real test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: astro-live-results
+          path: astro-results.jsonl
+          if-no-files-found: ignore
+          retention-days: 3
