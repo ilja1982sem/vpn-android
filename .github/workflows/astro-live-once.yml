@@ -1,4 +1,4 @@
-name: Live AstroProxy Central Russia pilot
+name: AstroProxy phased network diagnostics
 on:
   push:
     branches: ['gpt/one-button-android']
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,6 +50,30 @@ jobs:
           path: pilot-apks
           run-id: '48773188394'
           github-token: ${{ github.token }}
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Build only the phased diagnostic APK
+        working-directory: V2rayNG
+        run: |
+          chmod +x gradlew
+          ./gradlew :vpnprobe:assembleDebug --no-daemon
+      - name: Prepare matching Linux Xray control
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fixture"
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip -o "$RUNNER_TEMP/fixture/xray.zip"
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip.dgst -o "$RUNNER_TEMP/fixture/xray.zip.dgst"
+          python3 -c 'import hashlib,pathlib,re,sys; p=pathlib.Path(sys.argv[1]); hashes=re.findall(r"(?i)\b[0-9a-f]{64}\b",p.with_suffix(".zip.dgst").read_text()); assert hashlib.sha256(p.read_bytes()).hexdigest().lower() in [h.lower() for h in hashes]' "$RUNNER_TEMP/fixture/xray.zip"
+          unzip -qo "$RUNNER_TEMP/fixture/xray.zip" -d "$RUNNER_TEMP/fixture"
+          chmod +x "$RUNNER_TEMP/fixture/xray"
+          "$RUNNER_TEMP/fixture/xray" version
       - name: Prepare KVM
         run: |
           sudo modprobe kvm || true

@@ -4,6 +4,9 @@ Run on the PC whose public IP is authorized by AstroProxy.
 No subscription or rotation URL is stored in the repository or results.
 """
 import argparse
+import copy
+import socket
+import tempfile
 import base64
 import datetime
 import getpass
@@ -173,11 +176,109 @@ def main():
             time.sleep(2)
         raise RuntimeError("VPN did not start; approve Android VPN permission on first use")
     def probe():
-        out = ad("shell", "am", "instrument", "-w", PROBE, timeout=100)
-        m = re.search(r"probe_json_b64=([A-Za-z0-9+/=]+)", out)
-        if not m:
-            raise RuntimeError("Independent probe did not return results")
-        return json.loads(base64.b64decode(m.group(1)))
+        events = []
+        error = None
+        try:
+            r = subprocess.run(adb+["shell","am","instrument","-w",PROBE],capture_output=True,timeout=75)
+            out = r.stdout.decode("utf-8",errors="replace")
+            if r.returncode:
+                error = "ADBExit"+str(r.returncode)
+        except subprocess.TimeoutExpired as e:
+            out = (e.stdout or b"").decode("utf-8",errors="replace")
+            error = "InstrumentationDeadline"
+        for value in re.findall(r"probe_event_b64=([A-Za-z0-9+/=]+)",out):
+            try: events.append(json.loads(base64.b64decode(value)))
+            except Exception: pass
+        m = re.search(r"probe_json_b64=([A-Za-z0-9+/=]+)",out)
+        if m:
+            report = json.loads(base64.b64decode(m.group(1)))
+        else:
+            report = {"error":error or "MissingProbeResult"}
+        report["events"] = events
+        return report
+    def core_diagnostics():
+        # Never publish raw Android logs: they may contain profile or authentication details.
+        try:
+            raw = ad("logcat","-d","-t","1200","-v","brief",timeout=10).lower()
+            terms = ("config_bootstrap_failed","astro_test_profile_ready","health_failed",
+                     "health_ok","failed to dial","connection reset","i/o timeout","deadline exceeded",
+                     "certificate","tls handshake","failed to lookup","no such host",
+                     "failed to process outbound","broken pipe","connection refused")
+            return {term:raw.count(term) for term in terms}
+        except Exception as e:
+            return {"error":type(e).__name__}
+    def curl_control(url, endpoint, credentials=False):
+        fmt = r'\n%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}'
+        args = [curl,"--silent","--show-error","--connect-timeout","8","--max-time","15",
+                "--max-filesize","8192","--noproxy","localhost","--socks5-hostname",endpoint,
+                *(auth if credentials else []),"--write-out",fmt,url]
+        if endpoint.startswith("127.0.0.1:"):
+            args[args.index("localhost")]="never.invalid"
+        try:
+            r=subprocess.run(args,capture_output=True,timeout=20)
+            body,_,tail=r.stdout.decode("utf-8",errors="replace").rpartition("\n")
+            row={"curl_exit":r.returncode}
+            fields=tail.split()
+            if len(fields)==6:
+                row["http"]=int(fields[0])
+                for name,value in zip(("dns","tcp","tls","first_byte","total"),fields[1:]):
+                    row[name+"_ms"]=round(float(value)*1000)
+            for line in body.splitlines():
+                if line.startswith("ip="):
+                    try: row["ip"]=str(ipaddress.ip_address(line[3:].strip()))
+                    except ValueError: pass
+            return row
+        except Exception as e:
+            return {"error":type(e).__name__}
+    def linux_control():
+        result={"relay_https_via_astro":curl_control("https://mari-web.net/relay-check",f"{a.host}:{a.port}",True)}
+        binary=os.environ.get("XRAY_CONTROL_BIN")
+        if not binary:
+            result["linux_xray"]={"error":"ControlBinaryUnavailable"}
+            return result
+        with tempfile.TemporaryDirectory(prefix="vpn-control-") as directory:
+            root=pathlib.Path(directory)
+            cfg=copy.deepcopy(profile[0] if isinstance(profile,list) else profile)
+            proxy=next(x for x in cfg["outbounds"] if x.get("protocol")=="vless")
+            proxy["tag"]="proxy"
+            proxy["streamSettings"].setdefault("sockopt",{})["dialerProxy"]="astro-test"
+            server={"address":a.host,"port":a.port}
+            if astro.get("user"):
+                server["users"]=[{"user":astro["user"],"pass":astro["password"]}]
+            cfg["outbounds"]=[proxy,{"tag":"astro-test","protocol":"socks","settings":{"servers":[server]}}]
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                port=sock.getsockname()[1]
+            cfg["inbounds"]=[{"tag":"socks","listen":"127.0.0.1","port":port,"protocol":"socks","settings":{"auth":"noauth","udp":True}}]
+            cfg["routing"]={"domainStrategy":"AsIs","rules":[{"type":"field","network":"tcp,udp","outboundTag":"proxy"}]}
+            cfg["dns"]={"servers":["https://1.1.1.1/dns-query","https://1.0.0.1/dns-query","https://8.8.8.8/dns-query"],"queryStrategy":"UseIP"}
+            cfg.pop("fakedns",None)
+            cfg["log"]={"loglevel":"warning"}
+            path=root/"config.json"
+            path.write_text(json.dumps(cfg)); path.chmod(0o600)
+            test=subprocess.run([binary,"run","-test","-config",str(path)],capture_output=True,timeout=15)
+            if test.returncode:
+                result["linux_xray"]={"error":"ConfigRejected","exit":test.returncode}
+                return result
+            with open(root/"core.log","wb") as log:
+                proc=subprocess.Popen([binary,"run","-config",str(path)],stdout=log,stderr=subprocess.STDOUT)
+                try:
+                    time.sleep(2)
+                    if proc.poll() is not None:
+                        result["linux_xray"]={"error":"CoreExited"}
+                    else:
+                        result["linux_xray"]={
+                            "exit":curl_control("https://1.1.1.1/cdn-cgi/trace",f"127.0.0.1:{port}"),
+                            "google":curl_control("https://www.google.com/generate_204",f"127.0.0.1:{port}")
+                        }
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            logs=(root/"core.log").read_text(errors="replace").lower()
+            result["linux_core_log_counts"]={term:logs.count(term) for term in ("timeout","deadline exceeded","certificate","tls","connection reset","failed to dial","no such host")}
+        return result
     def assess(report):
         checks = report.get("checks", {})
         return (report.get("vpn") is True
@@ -254,6 +355,7 @@ def main():
                    **before}
             try:
                 row["stage"] = "start_vpn"
+                ad("logcat","-c",timeout=10)
                 start()
                 row["stage"] = "independent_network_probe"
                 row["android"] = probe()
@@ -261,7 +363,11 @@ def main():
             except Exception as e:
                 row["error"] = type(e).__name__
             finally:
+                row["core_log_counts"] = core_diagnostics()
                 stop()
+            if not assess(row.get("android", {})):
+                try: row["same_ip_control"] = linux_control()
+                except Exception as e: row["same_ip_control"] = {"error":type(e).__name__}
             try:
                 after = geo()
                 row["ip_after"] = after["ip"]
