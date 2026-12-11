@@ -41,7 +41,12 @@ public class Probe extends Instrumentation {
         if(e instanceof ExecutionException && e.getCause()!=null) return e.getCause().getClass().getSimpleName();
         return e.getClass().getSimpleName();
     }
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private int timeoutScale = 1;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        if (args != null && "3".equals(args.getString("probe_timeout_scale"))) timeoutScale = 3;
+        start();
+    }
     private JSONObject check(String[] t) {
         JSONObject item = new JSONObject(), timings = new JSONObject();
         String phase = "dns";
@@ -50,7 +55,7 @@ public class Probe extends Instrumentation {
             event(t[0],phase,"start",0,null);
             Future<InetAddress[]> task = DNS.submit(() -> InetAddress.getAllByName(t[1]));
             InetAddress[] addresses;
-            try { addresses = task.get(8,TimeUnit.SECONDS); }
+            try { addresses = task.get(8L * timeoutScale,TimeUnit.SECONDS); }
             finally { task.cancel(true); }
             if(addresses.length==0) throw new UnknownHostException();
             item.put("dns_ok",true);
@@ -64,7 +69,7 @@ public class Probe extends Instrumentation {
             for(int i=0;i<Math.min(addresses.length,2);i++) {
                 Socket candidate=new Socket();
                 try {
-                    candidate.connect(new InetSocketAddress(addresses[i],443),4000);
+                    candidate.connect(new InetSocketAddress(addresses[i],443),4000 * timeoutScale);
                     raw=candidate;
                     item.put("family",addresses[i] instanceof Inet6Address ? "IPv6":"IPv4");
                     break;
@@ -76,13 +81,13 @@ public class Probe extends Instrumentation {
             try(Socket transport=raw) {
                 phase="tls"; at=SystemClock.elapsedRealtime();
                 event(t[0],phase,"start",0,null);
-                transport.setSoTimeout(6000);
+                transport.setSoTimeout(6000 * timeoutScale);
                 SSLSocketFactory factory=(SSLSocketFactory)SSLSocketFactory.getDefault();
                 try(SSLSocket ssl=(SSLSocket)factory.createSocket(transport,t[1],443,true)) {
                     SSLParameters params=ssl.getSSLParameters();
                     params.setEndpointIdentificationAlgorithm("HTTPS");
                     if(!t[1].equals("1.1.1.1")) params.setServerNames(Collections.singletonList(new SNIHostName(t[1])));
-                    ssl.setSSLParameters(params); ssl.setSoTimeout(6000); ssl.startHandshake();
+                    ssl.setSSLParameters(params); ssl.setSoTimeout(6000 * timeoutScale); ssl.startHandshake();
                     item.put("tls_protocol",ssl.getSession().getProtocol());
                     timings.put(phase,SystemClock.elapsedRealtime()-at);
                     event(t[0],phase,"ok",SystemClock.elapsedRealtime()-at,null);
@@ -95,7 +100,7 @@ public class Probe extends Instrumentation {
                     ByteArrayOutputStream headers=new ByteArrayOutputStream();
                     int tail=0;
                     while(headers.size()<16384) {
-                        if(SystemClock.elapsedRealtime()-at>7000) throw new SocketTimeoutException();
+                        if(SystemClock.elapsedRealtime()-at>7000L * timeoutScale) throw new SocketTimeoutException();
                         int v=in.read(); if(v<0) throw new EOFException();
                         headers.write(v); tail=(tail<<8)|v;
                         if(tail==0x0d0a0d0a) break;
@@ -112,7 +117,7 @@ public class Probe extends Instrumentation {
                         event(t[0],phase,"start",0,null);
                         ByteArrayOutputStream body=new ByteArrayOutputStream();
                         byte[] buffer=new byte[512];
-                        while(body.size()<4096 && SystemClock.elapsedRealtime()-at<7000) {
+                        while(body.size()<4096 && SystemClock.elapsedRealtime()-at<7000L * timeoutScale) {
                             int n=in.read(buffer,0,Math.min(buffer.length,4096-body.size()));
                             if(n<0) break;
                             body.write(buffer,0,n);
@@ -147,9 +152,10 @@ public class Probe extends Instrumentation {
             ConnectivityManager cm=(ConnectivityManager)c.getSystemService(Context.CONNECTIVITY_SERVICE);
             NetworkCapabilities nc=cm.getNetworkCapabilities(cm.getActiveNetwork());
             report.put("vpn",nc!=null&&nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
-            report.put("probe_version","2-phased-http1");
+            report.put("probe_version","3-phased-http1");
+            report.put("timeout_scale",timeoutScale);
             report.put("android_sdk",android.os.Build.VERSION.SDK_INT);
-            long deadline=SystemClock.elapsedRealtime()+45000;
+            long deadline=SystemClock.elapsedRealtime()+45000L * timeoutScale;
             List<Future<JSONObject>> tasks=new ArrayList<>();
             for(String[] target:TARGETS) tasks.add(workers.submit(()->check(target)));
             JSONObject checks=new JSONObject(), dns=new JSONObject();

@@ -97,6 +97,10 @@ def main():
     p.add_argument("--probe-apk")
     p.add_argument("--out", default="astro-results.jsonl")
     p.add_argument("--auth", action="store_true", help="Prompt for optional proxy login/password")
+    p.add_argument("--probe-timeout-scale", type=int, choices=(1, 3), default=1,
+                   help="Diagnostic phase timeout multiplier; requires probe APK v3 for scale 3")
+    p.add_argument("--diagnostic-controls", action="store_true",
+                   help="Collect additional direct HTTPS controls before and after each Android test; consumes extra proxy traffic")
     a = p.parse_args()
     if not 1 <= a.count <= 50 or a.max_attempts < a.count or a.interval < 3:
         p.error("count 1..50, interval >=3 seconds, max-attempts >=count")
@@ -179,7 +183,7 @@ def main():
         events = []
         error = None
         try:
-            r = subprocess.run(adb+["shell","am","instrument","-w",PROBE],capture_output=True,timeout=75)
+            r = subprocess.run(adb+["shell","am","instrument","-w","-e","probe_timeout_scale",str(a.probe_timeout_scale),PROBE],capture_output=True,timeout=75*a.probe_timeout_scale)
             out = r.stdout.decode("utf-8",errors="replace")
             if r.returncode:
                 error = "ADBExit"+str(r.returncode)
@@ -195,6 +199,8 @@ def main():
         else:
             report = {"error":error or "MissingProbeResult"}
         report["events"] = events
+        if a.probe_timeout_scale == 3 and report.get("timeout_scale") != 3:
+            report["error"] = "ProbeTimeoutScaleNotApplied"
         return report
     def core_diagnostics():
         # Never publish raw Android logs: they may contain profile or authentication details.
@@ -209,15 +215,17 @@ def main():
             return {"error":type(e).__name__}
     def curl_control(url, endpoint, credentials=False):
         fmt = r'\n%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}'
-        args = [curl,"--silent","--show-error","--connect-timeout","8","--max-time","15",
+        args = [curl,"--silent","--show-error","--connect-timeout",str(8*a.probe_timeout_scale),"--max-time",str(15*a.probe_timeout_scale),
                 "--max-filesize","8192","--noproxy","localhost","--socks5-hostname",endpoint,
                 *(auth if credentials else []),"--write-out",fmt,url]
         if endpoint.startswith("127.0.0.1:"):
             args[args.index("localhost")]="never.invalid"
         try:
-            r=subprocess.run(args,capture_output=True,timeout=20)
+            started=datetime.datetime.now(datetime.timezone.utc).isoformat()
+            r=subprocess.run(args,capture_output=True,timeout=20*a.probe_timeout_scale)
             body,_,tail=r.stdout.decode("utf-8",errors="replace").rpartition("\n")
-            row={"curl_exit":r.returncode}
+            row={"curl_exit":r.returncode,"started_utc":started,
+                 "timeout_scale":a.probe_timeout_scale,"timings_are_cumulative":True}
             fields=tail.split()
             if len(fields)==6:
                 row["http"]=int(fields[0])
@@ -281,7 +289,7 @@ def main():
         return result
     def assess(report):
         checks = report.get("checks", {})
-        return (report.get("vpn") is True
+        return (not report.get("error") and report.get("vpn") is True
                 and checks.get("exit", {}).get("ip") == a.expected_exit
                 and all(report.get("dns_resolution", {}).get(h) is True for h in
                         ("www.google.com", "www.youtube.com", "web.telegram.org"))
@@ -352,7 +360,9 @@ def main():
                 record({"attempt": attempt, "status": "REGION_OR_CITY_ALREADY_TESTED", **before})
                 continue
             row = {"attempt": attempt, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                   **before}
+                   **before, "requested_timeout_scale": a.probe_timeout_scale}
+            if a.diagnostic_controls:
+                row["direct_https_before"] = curl_control("https://mari-web.net/relay-check",f"{a.host}:{a.port}",True)
             try:
                 row["stage"] = "start_vpn"
                 ad("logcat","-c",timeout=10)
@@ -368,6 +378,8 @@ def main():
             if not assess(row.get("android", {})):
                 try: row["same_ip_control"] = linux_control()
                 except Exception as e: row["same_ip_control"] = {"error":type(e).__name__}
+            if a.diagnostic_controls:
+                row["direct_https_after"] = curl_control("https://mari-web.net/relay-check",f"{a.host}:{a.port}",True)
             try:
                 after = geo()
                 row["ip_after"] = after["ip"]
@@ -378,6 +390,10 @@ def main():
                 row["status"] = "UNSTABLE_PROXY"
                 # Do not count a run whose egress changed during the test.
             else:
+                if row.get("android", {}).get("error") == "ProbeTimeoutScaleNotApplied":
+                    row["status"] = "DIAGNOSTIC_SETUP_ERROR"
+                    record(row)
+                    break
                 seen.add(ip)
                 cities.add(before["city"])
                 regions.add(target_region)
