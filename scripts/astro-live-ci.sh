@@ -9,4 +9,4 @@ adb shell appops set net.mariweb.vpn ACTIVATE_VPN allow
 export ASTRO_TEST_INPUT
 ASTRO_TEST_INPUT=$(cat "$RUNNER_TEMP/astro-input.json")
 rm -f "$RUNNER_TEMP/astro-input.json"
-python3 scripts/astro-android-test.py --central-only --count 3 --max-attempts 30 --interval 3
+python3 scripts/astro-android-test.py --central-only --count 3 --max-attempts 40 --interval 3

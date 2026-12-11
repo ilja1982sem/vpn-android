@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -191,8 +192,17 @@ def main():
                             break
                         time.sleep(a.interval)
                         before = geo()
+            except urllib.error.HTTPError as e:
+                retry_header = e.headers.get('Retry-After', '') if e.headers else ''
+                delay = min(120, max(a.interval, int(retry_header))) if retry_header.isdigit() else 30
+                record({'attempt': attempt, 'status': 'ROTATION_HTTP_ERROR', 'http_status': e.code, 'retry_after_s': delay})
+                e.close()
+                if e.code in (401, 403, 404):
+                    break
+                time.sleep(delay)
+                continue
             except Exception as e:
-                record({"attempt": attempt, "status": "ROTATION_OR_GEO_FAILED", "error": type(e).__name__})
+                record({'attempt': attempt, 'status': 'ROTATION_OR_GEO_FAILED', 'error': type(e).__name__})
                 time.sleep(max(a.interval, 15))
                 continue
             ip = before["ip"]
