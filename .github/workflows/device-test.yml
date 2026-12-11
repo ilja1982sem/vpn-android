@@ -1,0 +1,105 @@
+name: Android device and tunnel acceptance
+
+on:
+  push:
+    branches: ['gpt/one-button-android']
+    paths:
+      - '.github/workflows/device-test.yml'
+      - 'scripts/android-device-test.py'
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run ID of a successful APK artifact upload
+        type: string
+        default: '48773188394'
+      live_astro:
+        description: Also run three real AstroProxy regions (requires ASTRO_TEST_INPUT)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-device-acceptance
+  cancel-in-progress: false
+
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Reuse already compiled APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: android-pilot-debug
+          path: pilot-apks
+          run-id: ${{ inputs.build_run || '48773188394' }}
+          github-token: ${{ github.token }}
+      - name: Validate artifact contents and Python scripts
+        run: |
+          set -eu
+          find pilot-apks -type f -name '*.apk'
+          test "$(find pilot-apks -name '*x86_64*.apk' | wc -l)" -eq 1
+          test "$(find pilot-apks -name '*vpnprobe*.apk' | wc -l)" -eq 1
+          python3 -m py_compile scripts/android-device-test.py scripts/astro-android-test.py
+      - name: KVM preflight
+        shell: bash
+        run: |
+          uname -a
+          lscpu | grep -E 'Architecture|Virtualization|Hypervisor' || true
+          sudo modprobe kvm || true
+          sudo modprobe kvm_intel || sudo modprobe kvm_amd || true
+          if test -c /dev/kvm; then
+            sudo chmod a+rw /dev/kvm
+            ls -l /dev/kvm
+          else
+            echo "::warning::No KVM device. Lightweight Android 30 image will use software acceleration."
+          fi
+          df -h /
+          free -m
+      - name: Prepare ephemeral Xray fixture
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fixture"
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip -o "$RUNNER_TEMP/fixture/xray.zip"
+          curl -fsSL --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip.dgst -o "$RUNNER_TEMP/fixture/xray.zip.dgst"
+          python3 -c 'import hashlib,pathlib,re,sys; p=pathlib.Path(sys.argv[1]); hashes=re.findall(r"(?i)\b[0-9a-f]{64}\b",p.with_suffix(".zip.dgst").read_text()); assert hashlib.sha256(p.read_bytes()).hexdigest().lower() in [h.lower() for h in hashes]' "$RUNNER_TEMP/fixture/xray.zip"
+          unzip -qo "$RUNNER_TEMP/fixture/xray.zip" -d "$RUNNER_TEMP/fixture"
+          chmod +x "$RUNNER_TEMP/fixture/xray"
+          "$RUNNER_TEMP/fixture/xray" version
+      - name: Boot Android and test actual VPN
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        env:
+          ASTRO_TEST_INPUT: ${{ inputs.live_astro && secrets.ASTRO_TEST_INPUT || '' }}
+          LIVE_ASTRO: ${{ inputs.live_astro || false }}
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 2048M
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/android-device-test.py
+      - name: Diagnostic status
+        if: always()
+        run: |
+          adb devices -l || true
+          ls -l /dev/kvm || true
+          df -h / || true
+      - name: Save redacted test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-device-results
+          path: |
+            android-device-results.jsonl
+            astro-results.jsonl
+          if-no-files-found: ignore
+          retention-days: 3

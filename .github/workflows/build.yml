@@ -1,14 +1,14 @@
-name: Android pilot build and emulator smoke test
+name: Android APK build
 
 on:
   workflow_dispatch:
-    inputs:
-      live_astro:
-        description: Run three-region live Android test using repository secret
-        type: boolean
-        default: false
   push:
     branches: ['gpt/one-button-android']
+    paths:
+      - 'V2rayNG/**'
+      - 'compile-hevtun.sh'
+      - 'AndroidLibXrayLite'
+      - 'hev-socks5-tunnel'
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  smoke:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -62,54 +62,4 @@ jobs:
           path: |
             V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
             V2rayNG/vpnprobe/build/outputs/apk/debug/*.apk
-          retention-days: 1
-      - name: Prepare emulator acceleration
-        shell: bash
-        run: |
-          if [ -c /dev/kvm ]; then
-            sudo chmod a+rw /dev/kvm
-          fi
-          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-            echo 'EMULATOR_ACCEL=on' >> "$GITHUB_ENV"
-          else
-            echo 'KVM unavailable; using software emulation'
-            echo 'EMULATOR_ACCEL=off' >> "$GITHUB_ENV"
-          fi
-      - name: Android emulator
-        shell: bash
-        run: |
-          sdkmanager --install emulator 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd --force -n pilot -k 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd pilot -accel "$EMULATOR_ACCEL" -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
-          trap 'tail -n 100 /tmp/emulator.log || true' ERR
-          timeout 900 adb wait-for-device
-          timeout 900 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
-          adb shell input keyevent 82
-          apk=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64*.apk' -print -quit)
-          test -n "$apk"
-          adb install -g "$apk"
-          adb shell am start -W -n net.mariweb.vpn/com.v2ray.ang.ui.main.MainActivity
-          for i in $(seq 1 15); do
-            adb shell uiautomator dump /sdcard/pilot.xml >/dev/null
-            adb shell cat /sdcard/pilot.xml > /tmp/pilot.xml
-            if grep -Fq 'Cloud VPN' /tmp/pilot.xml && grep -Fq 'Подключить' /tmp/pilot.xml; then
-              echo 'PASS: one-button screen visible'
-              break
-            fi
-            sleep 2
-          done
-          grep -Fq 'Cloud VPN' /tmp/pilot.xml && grep -Fq 'Подключить' /tmp/pilot.xml
-      - name: Live AstroProxy Android test (3 regions)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_astro
-        env:
-          ASTRO_TEST_INPUT: ${{ secrets.ASTRO_TEST_INPUT }}
-        shell: bash
-        run: |
-          set -eu
-          test -n "$ASTRO_TEST_INPUT"
-          apk=$(find V2rayNG/app/build/outputs/apk/playstore/debug -name '*x86_64*.apk' -print -quit)
-          probe=$(find V2rayNG/vpnprobe/build/outputs/apk/debug -name '*.apk' -print -quit)
-          adb install -r -g "$apk"
-          adb install -r -g "$probe"
-          adb shell appops set net.mariweb.vpn ACTIVATE_VPN allow
-          python3 scripts/astro-android-test.py --count 3 --max-attempts 12 --interval 30
+          retention-days: 3
