@@ -1,4 +1,4 @@
-name: Tula - rebuilt Mari-Web paired test
+name: Tula - split routing acceptance
 on:
   push:
     branches: ['gpt/one-button-android-diagnostics-20261211']
@@ -124,10 +124,17 @@ jobs:
               cfg={}
               out={'protocol':'vless','settings':{'vnext':[{'address':'mari-web.net','port':443,'users':[{'id':uuid,'encryption':'none'}]}]},'streamSettings':{'network':'xhttp','security':'tls','tlsSettings':{'serverName':'mari-web.net','alpn':['h2']},'xhttpSettings':{'host':'mari-web.net','path':'/6j4tsq','mode':'packet-up'}}}
               out['tag']='proxy';out['streamSettings'].setdefault('sockopt',{})['dialerProxy']='quantic-test'
-              cfg['outbounds']=[out,{'tag':'quantic-test','protocol':'socks','settings':{'servers':[{'address':host,'port':port,'users':[{'user':user,'pass':password}]}]}}]
+              import re
+              policy=pathlib.Path('V2rayNG/app/src/main/java/com/v2ray/ang/handler/ManagedProfilePolicy.kt').read_text()
+              def constant(name):
+                  return json.loads(re.search(r'const val '+name+r' = """(.*?)"""',policy).group(1))
+              # The same residential network represents both direct traffic and the VPN ingress.
+              out['streamSettings']['sockopt']['dialerProxy']='direct'
+              direct_out={'tag':'direct','protocol':'socks','settings':{'servers':[{'address':host,'port':port,'users':[{'user':user,'pass':password}]}]}}
+              cfg['outbounds']=[out,direct_out,constant('DNS_OUT_JSON')]
               cfg['inbounds']=[{'tag':'socks','listen':'127.0.0.1','port':10980,'protocol':'socks','settings':{'auth':'noauth','udp':False}}]
-              cfg['routing']={'domainStrategy':'AsIs','rules':[{'type':'field','network':'tcp,udp','outboundTag':'proxy'}]}
-              cfg.pop('fakedns',None);cfg['log']={'loglevel':'warning'}
+              cfg['routing']=constant('ROUTING_JSON');cfg['dns']=constant('DNS_JSON')
+              cfg.pop('fakedns',None);cfg['log']={'loglevel':'warning','access':str(root/'access.log')}
               release='https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip'
               z=root/'xray.zip'
               for suffix in ('','.dgst'):
@@ -141,15 +148,34 @@ jobs:
               binary=root/'xray';binary.chmod(0o700)
               path=root/'config.json';path.write_text(json.dumps(cfg));path.chmod(0o600)
               test=subprocess.run([str(binary),'run','-test','-config',str(path)],capture_output=True,timeout=15,cwd=root)
-              if test.returncode:raise ValueError('config rejected')
+              if test.returncode:
+                  print('XRAY_CONFIG_REJECTED',flush=True)
+                  print(test.stderr.decode(errors='replace').replace(uuid,'[REDACTED]')[-1500:],flush=True)
+                  raise ValueError('config rejected')
               proc=subprocess.Popen([str(binary),'run','-config',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,cwd=root)
               time.sleep(2)
               if proc.poll() is not None:raise RuntimeError('core exited')
               ep='socks5h://127.0.0.1:10980'
-              check('vpn','geo','https://ipinfo.io/json',ep,True)
-              for name,url in targets:check('vpn',name,url,ep)
+              exit_geo=check('split','geo','https://ipinfo.io/json',ep,True)
+              ok=exit_geo.get('geo',{}).get('ip')=='217.160.191.176'
+              cases=targets+[('ya','https://ya.ru/robots.txt'),('vk','https://vk.com/robots.txt'),('mail','https://mail.ru/robots.txt')]
+              for attempt in range(1,4):
+                  for name,url in cases:
+                      access=root/'access.log'
+                      before=access.stat().st_size if access.exists() else 0
+                      row=check('split',name,url,ep)
+                      time.sleep(0.3)
+                      lines=access.read_bytes()[before:].decode(errors='replace').splitlines() if access.exists() else []
+                      domain=urllib.parse.urlsplit(url).hostname
+                      tags=[m.group(1) for line in lines if domain in line for m in re.finditer(r'\[socks\s*(?:->|>>)\s*(direct|proxy)\]',line)]
+                      expected='direct' if name in ('yandex','ya','vk','mail') else 'proxy'
+                      route_ok=bool(tags) and all(t==expected for t in tags)
+                      record({'attempt':attempt,'target':name,'expected_route':expected,'observed_routes':tags,'route_ok':route_ok,'http':row.get('http',0)})
+                      ok=ok and route_ok and row.get('http',0)>0
               g3=check('direct','geo_final','https://ipinfo.io/json',proxy,True)
-              record({'summary':True,'same_ip':g3.get('geo',{}).get('ip')==g.get('geo',{}).get('ip')})
+              stable=g3.get('geo',{}).get('ip')==g.get('geo',{}).get('ip')
+              record({'summary':True,'same_ip':stable,'acceptance_pass':bool(ok and stable)})
+              if not ok or not stable:sys.exit(5)
           except Exception as e:
               record({'mode':'vpn','status':'SETUP_BLOCKED','error':type(e).__name__});sys.exit(3)
           finally:
