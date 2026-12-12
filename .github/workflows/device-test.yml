@@ -1,8 +1,8 @@
-name: Android device and tunnel acceptance
+name: Android split routing device acceptance
 
 on:
   push:
-    branches: ['gpt/one-button-android']
+    branches: ['gpt/one-button-android-diagnostics-20261211']
     paths:
       - '.github/workflows/device-test.yml'
       - 'scripts/android-device-test.py'
@@ -11,7 +11,7 @@ on:
       build_run:
         description: Run ID of a successful APK artifact upload
         type: string
-        default: '48773188394'
+        default: '48981897013'
       live_astro:
         description: Also run three real AstroProxy regions (requires ASTRO_TEST_INPUT)
         type: boolean
@@ -37,7 +37,7 @@ jobs:
         with:
           name: android-pilot-debug
           path: pilot-apks
-          run-id: ${{ inputs.build_run || '48773188394' }}
+          run-id: ${{ inputs.build_run || '48981897013' }}
           github-token: ${{ github.token }}
       - name: Validate artifact contents and Python scripts
         run: |
