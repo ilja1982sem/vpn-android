@@ -110,7 +110,7 @@ jobs:
           g=check('direct','geo_before','https://ipinfo.io/json',proxy,True)
           direct=[check('direct',name,url,proxy) for name,url in targets]
           g2=check('direct','geo_after','https://ipinfo.io/json',proxy,True)
-          if g.get('geo',{}).get('city','').lower()!='tula' or g.get('geo',{}).get('country')!='RU' or g.get('geo',{}).get('ip')!=g2.get('geo',{}).get('ip') or not (200<=direct[0].get('http',0)<400):
+          if g.get('geo',{}).get('region','').lower()!='tula oblast' or g.get('geo',{}).get('country')!='RU' or g.get('geo',{}).get('ip')!=g2.get('geo',{}).get('ip') or not (200<=direct[0].get('http',0)<400):
               record({'mode':'vpn','status':'SKIPPED','reason':'baseline or Tula IP stability not confirmed'});sys.exit(4)
           root=pathlib.Path(os.environ['RUNNER_TEMP'])/'paired-xray'
           root.mkdir(mode=0o700,exist_ok=True)
