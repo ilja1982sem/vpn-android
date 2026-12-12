@@ -1,4 +1,4 @@
-name: Tula - paired QuanticData and Xray
+name: Tula - rebuilt Mari-Web paired test
 on:
   push:
     branches: ['gpt/one-button-android-diagnostics-20261211']
@@ -78,16 +78,16 @@ jobs:
           try:
               v=json.loads(raw)
               host=v['proxy_host']; port=int(v['proxy_port'])
-              user=v['proxy_user']; password=v['proxy_password']; sub=v['subscription_url']
-              if host != 'residentialboson.quanticdata.io' or port != 12000 or not sub.startswith('https://'):
+              user=v['proxy_user']; password=v['proxy_password']; uuid=v.get('uuid','')
+              if host != 'residentialboson.quanticdata.io' or port != 12000:
                   raise ValueError()
-              for secret in (user,password,sub,quote(user,safe=''),quote(password,safe='')):
+              for secret in (user,password,quote(user,safe=''),quote(password,safe='')):
                   print('::add-mask::'+secret,flush=True)
               proxy='socks5h://'+quote(user,safe='')+':'+quote(password,safe='')+'@'+host+':'+str(port)
           except Exception as e:
               print('INPUT_INVALID',type(e).__name__); sys.exit(3)
           env={k:val for k,val in os.environ.items() if not k.lower().endswith('_proxy')}
-          targets=[('yandex','https://yandex.ru/robots.txt'),('youtube','https://www.youtube.com/robots.txt'),('chatgpt','https://chatgpt.com/')]
+          targets=[('yandex','https://yandex.ru/robots.txt'),('google','https://www.google.com/robots.txt'),('youtube','https://www.youtube.com/robots.txt'),('chatgpt','https://chatgpt.com/')]
           def record(row):
               print(json.dumps(row),flush=True)
               with open('tula-results.jsonl','a') as f: f.write(json.dumps(row)+'\n')
@@ -116,10 +116,13 @@ jobs:
           root.mkdir(mode=0o700,exist_ok=True)
           proc=None
           try:
-              with urllib.request.urlopen(sub,timeout=20) as response:
-                  profile=json.loads(response.read(524289))
-              cfg=copy.deepcopy(profile[0] if isinstance(profile,list) else profile)
-              out=next(x for x in cfg['outbounds'] if x.get('protocol')=='vless')
+              if not uuid:
+                  record({'mode':'vpn','status':'SETUP_BLOCKED','reason':'new server UUID not supplied'});sys.exit(3)
+              import uuid as uuidlib
+              uuid=str(uuidlib.UUID(uuid))
+              print('::add-mask::'+uuid,flush=True)
+              cfg={}
+              out={'protocol':'vless','settings':{'vnext':[{'address':'mari-web.net','port':443,'users':[{'id':uuid,'encryption':'none'}]}]},'streamSettings':{'network':'xhttp','security':'tls','tlsSettings':{'serverName':'mari-web.net','alpn':['h2']},'xhttpSettings':{'host':'mari-web.net','path':'/6j4tsq','mode':'packet-up'}}}
               out['tag']='proxy';out['streamSettings'].setdefault('sockopt',{})['dialerProxy']='quantic-test'
               cfg['outbounds']=[out,{'tag':'quantic-test','protocol':'socks','settings':{'servers':[{'address':host,'port':port,'users':[{'user':user,'pass':password}]}]}}]
               cfg['inbounds']=[{'tag':'socks','listen':'127.0.0.1','port':10980,'protocol':'socks','settings':{'auth':'noauth','udp':False}}]
