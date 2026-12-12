@@ -3,7 +3,7 @@ name: Android APK build
 on:
   workflow_dispatch:
   push:
-    branches: ['gpt/one-button-android']
+    branches: ['gpt/one-button-android', 'gpt/one-button-android-diagnostics-20261211']
     paths:
       - 'V2rayNG/**'
       - 'compile-hevtun.sh'
@@ -49,6 +49,10 @@ jobs:
           git -C AndroidLibXrayLite checkout --detach 2588aa7d8eb8879a05ba98f263d13faf4facdaf1
           grep -F "676eaf66f8f0" AndroidLibXrayLite/go.mod
           curl --fail --location --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/download/$tag/libv2ray.aar" -o V2rayNG/app/libs/libv2ray.aar
+      - name: Bundle matching geo databases
+        run: |
+          set -eu
+          bash scripts/install-geo-assets.sh
       - name: Unit tests and x86_64 debug build (no private profile)
         working-directory: V2rayNG
         run: |

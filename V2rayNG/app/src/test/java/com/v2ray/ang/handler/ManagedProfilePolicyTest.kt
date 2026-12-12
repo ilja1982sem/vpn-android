@@ -8,18 +8,22 @@ class ManagedProfilePolicyTest {
     private val source = """{"inbounds":[{"protocol":"socks","listen":"0.0.0.0","port":10808}],"outbounds":[{"tag":"old","protocol":"vless","settings":{},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.invalid","allowInsecure":false}}},{"protocol":"freedom","tag":"direct"}],"routing":{"rules":[{"outboundTag":"direct","domain":["geosite:cn"]}]},"dns":{"servers":["localhost"]}}"""
 
     @Test
-    fun fullTunnelPolicy() {
+    fun splitRoutingPolicy() {
         val result = JsonParser.parseString(ManagedProfilePolicy.normalize(source)).asJsonObject
-        assertEquals(1, result.getAsJsonArray("outbounds").size())
-        assertEquals("proxy", result.getAsJsonArray("outbounds")[0].asJsonObject.get("tag").asString)
+        val out = result.getAsJsonArray("outbounds")
+        assertEquals(listOf("proxy", "direct", "dns-out"), out.map { it.asJsonObject.get("tag").asString })
+        assertEquals("freedom", out[1].asJsonObject.get("protocol").asString)
         assertEquals("127.0.0.1", result.getAsJsonArray("inbounds")[0].asJsonObject.get("listen").asString)
-        val rules = result.getAsJsonObject("routing").getAsJsonArray("rules")
-        assertEquals(1, rules.size())
-        assertEquals("tcp,udp", rules[0].asJsonObject.get("network").asString)
-        assertFalse(result.toString().contains("geosite:"))
-        assertFalse(result.toString().contains("localhost"))
-        assertFalse(result.toString().contains("+local://"))
-        assertTrue(result.getAsJsonObject("dns").getAsJsonArray("servers").all { it.asString.startsWith("https://") })
+        val routing = result.getAsJsonObject("routing")
+        assertEquals("IPIfNonMatch", routing.get("domainStrategy").asString)
+        val rules = routing.getAsJsonArray("rules").map { it.asJsonObject }
+        assertTrue(rules.any { it.get("outboundTag").asString == "direct" && it.getAsJsonArray("domain")?.any { d -> d.asString == "geosite:category-ru" } == true })
+        assertTrue(rules.any { it.get("outboundTag").asString == "direct" && it.getAsJsonArray("ip")?.any { ip -> ip.asString == "geoip:ru" } == true })
+        assertTrue(rules.any { it.get("outboundTag").asString == "proxy" && it.getAsJsonArray("domain")?.any { d -> d.asString == "domain:youtube.com" } == true })
+        assertFalse(rules.any { it.keySet() == setOf("type","network","outboundTag") })
+        assertTrue(result.getAsJsonObject("dns").get("disableFallbackIfMatch").asBoolean)
+        assertFalse(result.toString().contains("geosite:cn"))
+        assertEquals(result, JsonParser.parseString(ManagedProfilePolicy.normalize(result.toString())).asJsonObject)
     }
 
     @Test

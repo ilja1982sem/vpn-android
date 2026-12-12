@@ -93,6 +93,15 @@ object ManagedBootstrap {
                             }) })
                         }
                     }
+                    // In a remote test the Russian network is represented by SOCKS5, not the runner IP.
+                    val testDirect = JsonObject().apply {
+                        addProperty("tag", "direct")
+                        addProperty("protocol", "socks")
+                        add("settings", JsonObject().apply {
+                            add("servers", JsonArray().apply { add(server.deepCopy()) })
+                        })
+                    }
+                    outbounds.set(1, testDirect)
                     outbounds.add(JsonObject().apply {
                         addProperty("tag", "astro-test")
                         addProperty("protocol", "socks")
@@ -110,6 +119,10 @@ object ManagedBootstrap {
             }
             val existing = MmkvManager.getSelectServer()
             if (!existing.isNullOrBlank() && !MmkvManager.decodeServerRaw(existing).isNullOrBlank()) {
+                // Migrate cached full-tunnel profiles even when the update service is unavailable.
+                val old = MmkvManager.decodeServerRaw(existing) ?: return false
+                val normalized = ManagedProfilePolicy.normalize(old)
+                if (old != normalized) MmkvManager.encodeServerRaw(existing, normalized)
                 refresh(context, existing)
                 return true
             }
