@@ -100,9 +100,23 @@ jobs:
           assert s.count(old)==1
           p.write_text(s.replace(old,new))
           PY
-          cd V2rayNG
-          chmod +x gradlew
-          ./gradlew :vpnprobe:assembleDebug --no-daemon
+          # The independent probe is pure Java; avoid resolving unrelated Kotlin plugins.
+          SDK="$ANDROID_HOME"
+          BT="$SDK/build-tools/37.0.0"
+          JAR=$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)
+          test -f "$JAR"
+          D="$RUNNER_TEMP/probe-build"
+          mkdir -p "$D/classes" "$D/dex" V2rayNG/vpnprobe/build/outputs/apk/debug
+          javac --release 8 -classpath "$JAR" -d "$D/classes" V2rayNG/vpnprobe/src/main/java/net/mariweb/vpnprobe/Probe.java
+          jar cf "$D/probe.jar" -C "$D/classes" .
+          "$BT/d8" --lib "$JAR" --min-api 24 --output "$D/dex" "$D/probe.jar"
+          sed 's/<manifest /<manifest package="net.mariweb.vpnprobe" /' V2rayNG/vpnprobe/src/main/AndroidManifest.xml > "$D/AndroidManifest.xml"
+          "$BT/aapt2" link -I "$JAR" --manifest "$D/AndroidManifest.xml" --min-sdk-version 24 --target-sdk-version 35 --version-code 2 --version-name 2.0 -o "$D/unsigned.apk"
+          (cd "$D/dex" && zip -q "$D/unsigned.apk" classes*.dex)
+          "$BT/zipalign" -f 4 "$D/unsigned.apk" "$D/aligned.apk"
+          keytool -genkeypair -keystore "$D/probe.jks" -storepass android -keypass android -alias probe -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Disposable probe"
+          "$BT/apksigner" sign --ks "$D/probe.jks" --ks-pass pass:android --key-pass pass:android --out V2rayNG/vpnprobe/build/outputs/apk/debug/vpnprobe-debug.apk "$D/aligned.apk"
+          "$BT/apksigner" verify V2rayNG/vpnprobe/build/outputs/apk/debug/vpnprobe-debug.apk
       - name: KVM preflight
         shell: bash
         run: |
