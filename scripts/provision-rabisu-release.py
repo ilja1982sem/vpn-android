@@ -1,5 +1,5 @@
 """Build the current static deployment profile without exposing it in Git or logs."""
-import base64,json,os,pathlib,secrets,subprocess,sys,uuid
+import base64,hashlib,json,os,pathlib,secrets,subprocess,sys,uuid
 def main():
     root=pathlib.Path(os.environ['RUNNER_TEMP'])
     data=json.loads((root/'release-input.json').read_text())
@@ -12,6 +12,8 @@ def main():
     assets=pathlib.Path('V2rayNG/app/src/main/assets')
     (assets/'managed-profile.json').write_text(json.dumps(profile))
     (assets/'managed-update-url.txt').unlink(missing_ok=True)
+    channel=hashlib.sha256(('rouge-release-v1:'+uid).encode()).hexdigest()
+    (assets/'rouge-release-url.txt').write_text('https://5.10.223.24:8443/rouge/'+channel+'/latest.json')
     previous=json.loads(os.environ.get('PILOT_BUILD_INPUT') or '{}')
     key=root/'pilot.jks'
     if previous.get('keystore_base64'):
