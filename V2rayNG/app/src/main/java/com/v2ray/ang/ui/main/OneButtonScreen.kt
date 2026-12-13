@@ -13,6 +13,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import com.v2ray.ang.handler.RougeUpdater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +63,23 @@ fun OneButtonScreen(mainViewModel: MainViewModel, onToggle: () -> Unit) {
             healthy -> "HEALTH_OK"
             else -> "HEALTH_FAILED"
         })
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var update by remember { mutableStateOf<RougeUpdater.Release?>(null) }
+    var dismissed by remember { mutableStateOf<Long?>(null) }
+    var updating by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.isRunning) {
+        while (true) {
+            try {
+                update = withContext(Dispatchers.IO) { RougeUpdater.check(context) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the VPN usable when the release channel is unavailable. */ }
+            delay(6 * 60 * 60 * 1000L)
+        }
     }
 
     val dark = isSystemInDarkTheme()
@@ -104,6 +132,45 @@ fun OneButtonScreen(mainViewModel: MainViewModel, onToggle: () -> Unit) {
         }
         Spacer(Modifier.height(22.dp))
         Text("Турция", color = secondary, style = MaterialTheme.typography.bodyMedium)
+        val release = update
+        if (release != null && dismissed != release.code) {
+            Spacer(Modifier.height(24.dp))
+            Card(colors = CardDefaults.cardColors(containerColor =
+                if (dark) Color(0xFF28282D) else Color(0xFFFFFFFF)),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 400.dp)) {
+                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Доступно обновление " + release.name, color = foreground,
+                        style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Button(enabled = !updating, colors = ButtonDefaults.buttonColors(containerColor = Rouge,
+                        contentColor = Color.White), onClick = {
+                        if (!RougeUpdater.canInstall(context)) {
+                            updateMessage = "Разрешите установку из этого источника и нажмите «Обновить» ещё раз."
+                            RougeUpdater.requestInstallPermission(context)
+                        } else {
+                            scope.launch {
+                                updating = true
+                                progress = 0
+                                updateMessage = null
+                                try {
+                                    val apk = withContext(Dispatchers.IO) {
+                                        RougeUpdater.download(context, release) { pct -> progress = pct }
+                                    }
+                                    RougeUpdater.install(context, apk)
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) {
+                                    updateMessage = "Не удалось обновить приложение. Попробуйте ещё раз."
+                                } finally { updating = false }
+                            }
+                        }
+                    }) { Text(if (updating) "Загрузка $progress%" else "Обновить") }
+                    updateMessage?.let { Text(it, color = secondary, textAlign = TextAlign.Center) }
+                    TextButton(enabled = !updating, onClick = { dismissed = release.code }) {
+                        Text("Позже", color = secondary)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(48.dp))
         Text("Версия " + BuildConfig.VERSION_NAME, color = secondary,
             style = MaterialTheme.typography.labelMedium)
