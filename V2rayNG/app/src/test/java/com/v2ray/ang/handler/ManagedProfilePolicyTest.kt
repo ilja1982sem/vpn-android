@@ -22,6 +22,8 @@ class ManagedProfilePolicyTest {
         assertTrue(rules.any { it.get("outboundTag").asString == "proxy" && it.getAsJsonArray("domain")?.any { d -> d.asString == "domain:youtube.com" } == true })
         assertFalse(rules.any { it.keySet() == setOf("type","network","outboundTag") })
         assertTrue(result.getAsJsonObject("dns").get("disableFallbackIfMatch").asBoolean)
+        assertEquals("UseIPv4", result.getAsJsonObject("dns").get("queryStrategy").asString)
+        assertEquals("UseIPv4", out[1].asJsonObject.getAsJsonObject("settings").get("domainStrategy").asString)
         assertFalse(result.toString().contains("geosite:cn"))
         assertEquals(result, JsonParser.parseString(ManagedProfilePolicy.normalize(result.toString())).asJsonObject)
     }
