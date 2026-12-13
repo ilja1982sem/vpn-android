@@ -43,7 +43,7 @@ jobs:
           name: release-key-${{ steps.key.outputs.public }}
           path: ${{ runner.temp }}/release-public-key.txt
           retention-days: 3
-      - name: Receive encrypted release input
+      - name: Receive encrypted release input (validated envelope)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
