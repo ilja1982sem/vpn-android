@@ -1,0 +1,33 @@
+name: Rabisu connectivity incident
+on:
+  push:
+    branches: ['gpt/rabisu-pilot-release-20261213']
+    paths: ['.github/workflows/rabisu-connectivity-incident.yml']
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Test SSH and VPN endpoints from independent network
+        run: |
+          python3 - <<'PY'
+          import socket,ssl,datetime,concurrent.futures,time
+          host='5.10.223.24'
+          def check(port):
+              try:
+                  with socket.create_connection((host,port),timeout=5) as s:
+                      s.settimeout(5)
+                      if port==22:
+                          print(port,'TCP OK; SSH banner:',s.recv(128).decode(errors='replace').strip(),flush=True)
+                      else:
+                          with ssl.create_default_context().wrap_socket(s,server_hostname=host) as t:
+                              print(port,'TCP and verified TLS OK',t.version(),flush=True)
+              except Exception as e:
+                  print(port,type(e).__name__,str(e),flush=True)
+          for i in range(3):
+              print(datetime.datetime.now(datetime.timezone.utc).isoformat(), 'attempt',i+1,flush=True)
+              with concurrent.futures.ThreadPoolExecutor() as ex: list(ex.map(check,[22,443,8443]))
+              if i<2: time.sleep(5)
+          PY
