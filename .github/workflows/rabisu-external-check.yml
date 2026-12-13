@@ -1,0 +1,26 @@
+name: Rabisu external TLS check
+on:
+  push:
+    branches: [gpt/rabisu-external-check-20261213]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check TCP and authenticated TLS
+        shell: bash
+        run: |
+          ip=5.10.223.24
+          for p in 443 8443; do
+            echo "=== TCP/TLS ${ip}:${p} ==="
+            for attempt in 1 2 3; do
+              echo "Attempt $attempt"
+              timeout 12 openssl s_client -connect "$ip:$p" -verify_ip "$ip" -verify_return_error -brief </dev/null 2>&1 || echo "TLS probe failed"
+              sleep 1
+            done
+          done
+          echo "=== HTTPS subscription service (unauthenticated root) ==="
+          curl --noproxy '*' -sS --max-time 15 -o /dev/null -w 'HTTP=%{http_code} TLS=%{ssl_verify_result} connect=%{time_connect} handshake=%{time_appconnect}\n' "https://$ip:8443/" || true
