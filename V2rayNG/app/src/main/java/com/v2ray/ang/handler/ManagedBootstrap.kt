@@ -60,7 +60,8 @@ object ManagedBootstrap {
         return try {
             MmkvManager.encodeSettings(AppConfig.PREF_MODE, AppConfig.VPN)
             MmkvManager.encodeSettings(AppConfig.PREF_VPN_BYPASS_LAN, "2")
-            MmkvManager.encodeSettings(AppConfig.PREF_IPV6_ENABLED, true)
+            // The current Rabisu node has IPv4-only egress. Do not advertise IPv6 on the managed TUN.
+            MmkvManager.encodeSettings(AppConfig.PREF_IPV6_ENABLED, false)
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, false)
             MmkvManager.encodeSettings(AppConfig.PREF_PROXY_SHARING, false)
             MmkvManager.encodeSettings(AppConfig.PREF_APPEND_HTTP_PROXY, false)
