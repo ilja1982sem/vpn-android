@@ -1,0 +1,129 @@
+name: Turkey - Russian residential reachability
+on:
+  push:
+    branches: ['gpt/one-button-android-diagnostics-20261211']
+    paths: ['.github/workflows/turkey-reachability.yml']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Generate ephemeral key
+        id: key
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import os,pathlib
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          k=X25519PrivateKey.generate()
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          root.joinpath('ru-private-key').write_bytes(k.private_bytes(serialization.Encoding.Raw,serialization.PrivateFormat.Raw,serialization.NoEncryption()))
+          public=k.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw).hex()
+          root.joinpath('ru-public-key.txt').write_text(public)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('public='+public+'\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ru-key-${{ steps.key.outputs.public }}
+          path: ${{ runner.temp }}/ru-public-key.txt
+          retention-days: 1
+      - name: Check ordinary HTTP and HTTPS without VPN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from urllib.parse import quote
+          import base64, pathlib, time, urllib.request, urllib.error
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+          from cryptography.hazmat.primitives import hashes
+          run = os.environ['GITHUB_RUN_ID']
+          token = os.environ.pop('GH_TOKEN')
+          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/contents/.github/diagnostic-input/' + run + '.json?ref=gpt/one-button-android-diagnostics-20261211'
+          request = urllib.request.Request(url, headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Cache-Control':'no-cache'})
+          keyfile = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ru-private-key'
+          raw = ''
+          for i in range(90):
+              try:
+                  with urllib.request.urlopen(request, timeout=10) as response:
+                      obj = json.loads(base64.b64decode(json.load(response)['content']))
+                  priv = X25519PrivateKey.from_private_bytes(keyfile.read_bytes())
+                  shared = priv.exchange(X25519PublicKey.from_public_bytes(bytes.fromhex(obj['sender'])))
+                  key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b'ru-baseline-v1').derive(shared)
+                  raw = AESGCM(key).decrypt(bytes.fromhex(obj['nonce']),bytes.fromhex(obj['ciphertext']),run.encode()).decode()
+                  break
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      print('Encrypted transfer HTTP failure:',e.code)
+                      sys.exit(3)
+              except Exception as e:
+                  print('Encrypted transfer failure:',type(e).__name__)
+                  sys.exit(3)
+              time.sleep(4)
+          keyfile.unlink(missing_ok=True)
+          print('Encrypted input received:',bool(raw),flush=True)
+          if not raw:
+              print('SETUP_BLOCKED: encrypted input not received.')
+              sys.exit(3)
+          v=json.loads(raw)
+          host='residentialboson.quanticdata.io'; port=12000
+          user=v['proxy_user']; password=v['proxy_password']
+          for secret in (user,password,quote(user,safe=''),quote(password,safe='')):
+              print('::add-mask::'+secret,flush=True)
+          proxy='socks5h://'+quote(user,safe='')+':'+quote(password,safe='')+'@'+host+':'+str(port)
+          env={k:val for k,val in os.environ.items() if not k.lower().endswith('_proxy')}
+          targets=[('rabisu-mirror','https://mirror.rabisu.com/mirrors/slackware/slackware-current/slackware/xap/MPlayer-20260805-x86_64-1.txz'),('rabisu-lg','https://lg-tr-bursa.rabisu.com/'),('taynet','https://lg.tay.net.tr/100MB.bin'),('indexika','https://indexika.ru/')]
+          def record(row):
+              print(json.dumps(row),flush=True)
+              with open('turkey-results.jsonl','a') as f:f.write(json.dumps(row)+'\n')
+          def check(mode,name,url,cycle,ep):
+              row=dict(mode=mode,target=name,cycle=cycle,utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
+              args=['curl','-q','-sS','--connect-timeout','8','--max-time','20','--max-filesize','5242880','--header','Accept-Encoding: identity','--user-agent','Mozilla/5.0 (compatible; NetworkDiagnostic/1.0)','--proxy',ep,'--noproxy','','--write-out','\n%{http_code} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{size_download}',url]
+              if name=='taynet':args+=['--range','0-1048575']
+              try:
+                  r=subprocess.run(args,env=env,capture_output=True,timeout=25)
+                  body,_,tail=r.stdout.rpartition(b'\n')
+                  row['curl_exit']=r.returncode
+                  err=r.stderr.decode(errors='replace')
+                  for secret in (user,password,quote(user,safe=''),quote(password,safe='')):
+                      if secret:err=err.replace(secret,'[REDACTED]')
+                  if err:row['error']=err[:500]
+                  vals=tail.split()
+                  if len(vals)==6:
+                      row['http']=int(vals[0]);row.update({k:round(float(n)*1000) for k,n in zip(('tcp_ms','tls_ms','ttfb_ms','total_ms'),vals[1:5])});row['bytes']=int(float(vals[5]))
+                  if name=='geo' and row.get('http')==200 and r.returncode==0:
+                      obj=json.loads(body);row['geo']={k:obj.get(k) for k in ('ip','city','region','country','org')}
+              except Exception as e:row['error']=type(e).__name__
+              record(row);return row
+          first=check('residential','geo','https://ipinfo.io/json',0,proxy)
+          for name,url in targets:
+              check('runner',name,url,0,'')
+              time.sleep(1)
+          if first.get('geo',{}).get('country')!='RU':
+              record({'summary':True,'status':'RU_ACCESS_NOT_CONFIRMED','vpn_used':False});sys.exit(4)
+          stable=True
+          for cycle in (1,):
+              for name,url in targets:
+                  check('residential',name,url,cycle,proxy)
+                  time.sleep(1)
+              g=check('residential','geo','https://ipinfo.io/json',cycle,proxy)
+              stable=stable and g.get('geo',{}).get('ip')==first.get('geo',{}).get('ip')
+          record({'summary':True,'status':'MEASUREMENTS_COMPLETE','same_ip':stable,'vpn_used':False})
+          PY
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: turkey-results
+          path: turkey-results.jsonl
+          if-no-files-found: ignore
+          retention-days: 3
