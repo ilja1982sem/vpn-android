@@ -60,15 +60,12 @@ s=once(s,old,new)
 # The external check may pass before the native Windows adapter enumeration
 # publishes its friendly name. Use the actual LUID and verified interface index;
 # keep the positive IP check mandatory and instrument each attempt.
-s=once(s,'"net"\n','"net"\n\t"runtime/debug"\n')
 s=once(s,'\tgo func() {\n\t\tctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)','\tgo func() {\n\t\ttrace := func(msg string) { if f,e:=os.OpenFile(filepath.Join(dir,"lifecycle.log"),os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);e==nil{fmt.Fprintln(f,time.Now().Format(time.RFC3339Nano),msg);f.Close()} }\n\t\tctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)')
 s=once(s,'\t\t\tpost(func() {\n\t\t\t\tbusy = false\n\t\t\t\tconnected = false','\t\t\ttrace("connect failed: "+e.Error())\n\t\t\tpost(func() {\n\t\t\t\tbusy = false\n\t\t\t\tconnected = false')
-s=once(s,'\t\tif e := prepare(ctx, dir, notify); e != nil {','\t\tdefer func(){if v:=recover();v!=nil{trace(fmt.Sprintf("connect panic: %v %s",v,debug.Stack()));fail(fmt.Errorf("внутренняя ошибка подключения"))}}()\n\t\tif e := prepare(ctx, dir, notify); e != nil {')
 s=once(s,'\t\t\tluid, le := tunnelLuid()\n\t\t\tif le != nil {','\t\t\tluid, le := tunnelLuid()\n\t\t\tif le != nil {\n\t\t\t\ttrace(fmt.Sprintf("attempt %d LUID: %v",i,le))')
 s=once(s,'\t\t\tiface, ie := net.InterfaceByName("Rouge VPN")\n\t\t\tif e == nil && ip == expected && ie == nil && iface.Flags&net.FlagUp != 0 {','\t\t\tvar idx uint32\n\t\t\tr,_,_:=iphlp.NewProc("ConvertInterfaceLuidToIndex").Call(uintptr(unsafe.Pointer(&luid)),uintptr(unsafe.Pointer(&idx)))\n\t\t\tiface, ie := net.InterfaceByIndex(int(idx))\n\t\t\tup:=r==0 && ie==nil && iface.Flags&net.FlagUp!=0\n\t\t\ttrace(fmt.Sprintf("attempt %d LUID=%d index=%d up=%v ip=%s probe_err=%v iface_err=%v",i,luid,idx,up,ip,e,ie))\n\t\t\tif e == nil && ip == expected && up {')
 s=once(s,'\t\tpost(func() {\n\t\t\tproc = p\n\t\t\tdone = d','\t\ttrace("network confirmed; posting connected state")\n\t\tpost(func() {\n\t\t\ttrace("connected state received by GUI")\n\t\t\tproc = p\n\t\t\tdone = d')
-# Do not leave a modal error blocking state publication.
-s=once(s,'\t\t\t\tbox(hwnd, e.Error())\n\t\t\t\tapply()','\t\t\t\tapply()')
+
 
 p.write_text(s,encoding='utf-8',newline='\n')
 print('Applied non-modal lifecycle and CLI unlock fixes')
