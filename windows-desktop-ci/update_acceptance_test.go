@@ -9,6 +9,7 @@ import (
  "crypto/elliptic"
  "crypto/rand"
  "crypto/sha256"
+ "crypto/sha1"
  "crypto/tls"
  "crypto/x509"
  "crypto/x509/pkix"
@@ -49,8 +50,10 @@ func TestNativeHTTPSUpdate(t *testing.T) {
  leaf:=&x509.Certificate{SerialNumber:big.NewInt(now.UnixNano()+1),Subject:pkix.Name{CommonName:"Rouge CI local HTTPS"},NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour),IPAddresses:[]net.IP{net.ParseIP("127.0.0.1")},KeyUsage:x509.KeyUsageDigitalSignature,ExtKeyUsage:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
  leafDER,e:=x509.CreateCertificate(rand.Reader,leaf,caCert,leafPub,caKey);if e!=nil{t.Fatal(e)}
  certfile:=filepath.Join(t.TempDir(),"root.cer");if e=os.WriteFile(certfile,pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:caDER}),0600);e!=nil{t.Fatal(e)}
- if b,e:=exec.Command("certutil","-user","-addstore","Root",certfile).CombinedOutput();e!=nil{t.Fatalf("trust temporary CA: %v %s",e,b)}
- defer func(){_ = exec.Command("certutil","-user","-delstore","Root",ca.SerialNumber.Text(16)).Run()}()
+ trustCtx,trustCancel:=context.WithTimeout(context.Background(),20*time.Second);defer trustCancel()
+ if b,e:=exec.CommandContext(trustCtx,"certutil","-f","-addstore","Root",certfile).CombinedOutput();e!=nil{t.Fatalf("trust temporary CA: %v %s",e,b)}
+ thumb:=sha1.Sum(caDER)
+ defer func(){ctx,c:=context.WithTimeout(context.Background(),15*time.Second);defer c();_ = exec.CommandContext(ctx,"certutil","-f","-delstore","Root",hex.EncodeToString(thumb[:])).Run()}()
  server:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   switch r.URL.Path {
   case "/latest.json":w.Write(manifest)
