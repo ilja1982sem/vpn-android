@@ -77,4 +77,5 @@ func TestNativeHTTPSUpdate(t *testing.T) {
  if _,e=checkRelease(ctx,base+"redirect/",false);e==nil{t.Fatal("redirect accepted")}
  if _,e=downloadRelease(ctx,base+"bad/",t.TempDir(),*got,false);e==nil{t.Fatal("tampered installer accepted")}
  t.Log("PASS real TLS HTTP manifest + signature + installer download; rejects tampering and redirects")
+ if os.Getenv("ROUGE_GUARD_EXE")!=""{testProtectedHTTPS(t,base,m)}
 }
