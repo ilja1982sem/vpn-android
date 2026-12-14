@@ -1,0 +1,105 @@
+//go:build windows
+
+package main
+
+import (
+ "context"
+ "fmt"
+ "net"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "strings"
+ "sync"
+ "testing"
+ "time"
+)
+
+func waitFor(t *testing.T, name string, seconds int, f func()bool){
+ t.Helper();end:=time.Now().Add(time.Duration(seconds)*time.Second)
+ for time.Now().Before(end){if f(){return};time.Sleep(500*time.Millisecond)}
+ t.Fatalf("timeout: %s",name)
+}
+func nativeIP() string {
+ ctx,c:=context.WithTimeout(context.Background(),8*time.Second);defer c()
+ s,_:=externalIP(ctx,"tcp4");return s
+}
+func dnsPacket()bool{
+ c,e:=net.DialTimeout("udp4","1.1.1.1:53",2*time.Second)
+ if e!=nil{return false};defer c.Close()
+ c.SetDeadline(time.Now().Add(2*time.Second))
+ q:=[]byte{0x52,0x47,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1}
+ if _,e=c.Write(q);e!=nil{return false};b:=make([]byte,4096);n,e:=c.Read(b)
+ return e==nil&&n>=12&&b[0]==q[0]&&b[1]==q[1]&&b[2]&0x80!=0
+}
+func probes()map[string]bool{
+ var wg sync.WaitGroup;var mu sync.Mutex;r:=map[string]bool{}
+ for name,f:=range map[string]func()bool{"tcp_cf":func()bool{return dialCheck("1.1.1.1:443")},"tcp_google":func()bool{return dialCheck("8.8.8.8:443")},"udp_dns":dnsPacket,"ipv6":func()bool{return dialCheck("[2606:4700:4700::1111]:443")}}{
+ wg.Add(1);go func(n string,f func()bool){defer wg.Done();v:=f();mu.Lock();r[n]=v;mu.Unlock()}(name,f)}
+ wg.Wait();return r
+}
+func TestLiveDesktop(t *testing.T){
+ if os.Getenv("ROUGE_LIVE")!="1"{t.Skip("requires private live profile")}
+ installed:=filepath.Join(os.Getenv("ProgramFiles"),"Rouge VPN","RougeVPN.exe")
+ guard:=os.Getenv("ROUGE_GUARD_EXE")
+ if guard==""{t.Fatal("missing emergency guard helper")}
+ root:=filepath.Dir(installed)
+ _,server,e:=config(profile);if e!=nil||server!="5.10.223.24"{t.Fatal("deployment profile rejected")}
+ // Start scheduled cleanup before modifying network state. The independent watchdog
+ // later releases WFP after the crash measurements, even if this process fails.
+ const task="RougeLiveEmergencyCleanup"
+ ps:=fmt.Sprintf("$a=New-ScheduledTaskAction -Execute '%s' -Argument 'unlock'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5); Register-ScheduledTask -TaskName '%s' -Action $a -Trigger $t -User SYSTEM -RunLevel Highest -Force | Out-Null",strings.ReplaceAll(guard,"'","''"),task)
+ if b,e:=exec.Command("powershell.exe","-NoProfile","-NonInteractive","-Command",ps).CombinedOutput();e!=nil{t.Fatalf("cleanup task: %v %s",e,b)}
+ var app *exec.Cmd
+ defer func(){
+  if app!=nil&&app.Process!=nil{_ = app.Process.Kill();_ = app.Wait()}
+  _=exec.Command("taskkill","/IM","xray.exe","/F").Run()
+  if e:=unlockGuard();e!=nil{t.Error("final WFP cleanup",e);return}
+  _=exec.Command("schtasks.exe","/Delete","/TN",task,"/F").Run()
+ }()
+ if on,e:=guardPresent();e!=nil||on{t.Fatal("dirty WFP baseline")}
+ baseline:=nativeIP();if baseline==""||baseline==server{t.Fatal("invalid baseline")}
+ baseProbe:=probes();t.Logf("BASELINE ip=%s endpoints=%v",baseline,baseProbe)
+ ctx,c:=context.WithTimeout(context.Background(),3*time.Minute)
+ e=prepare(ctx,filepath.Join(root,"core-"+coreVersion),func(s string){t.Log(s)});c();if e!=nil{t.Fatal("core preparation",e)}
+ prefs:=filepath.Join(os.Getenv("APPDATA"),"RougeVPN","preferences.json")
+ if e=os.MkdirAll(filepath.Dir(prefs),0700);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(prefs,[]byte("{\"Full\":true,\"Dark\":true,\"Tray\":false,\"AutoConnect\":false}"),0600);e!=nil{t.Fatal(e)}
+ app=exec.Command(installed);if e=app.Start();e!=nil{t.Fatal(e)}
+ var window uintptr
+ waitFor(t,"native window",20,func()bool{window=call(u,"FindWindowW",w("RougeVPNWindow"),0);return window!=0})
+ click:=func(id uintptr){call(u,"PostMessageW",window,0x111,id,0)}
+ click(101)
+ waitFor(t,"live VPN exit IP",65,func()bool{return nativeIP()==server})
+ if on,e:=guardPresent();e!=nil||!on{t.Fatal("persistent guard not armed")}
+ if _,e:=tunnelLuid();e!=nil{t.Fatal(e)}
+ t.Log("PASS installed desktop connected to real VPS; exit IP="+server)
+ tunnelProbes:=probes();t.Logf("TUNNEL endpoints=%v",tunnelProbes)
+ if !tunnelProbes["tcp_cf"]&&!tunnelProbes["tcp_google"]{t.Fatal("no tunnel TCP positive control")}
+ if tunnelProbes["ipv6"]{t.Error("IPv6 available despite IPv4-only policy")}else if baseProbe["ipv6"]{t.Log("PASS IPv6 endpoint blocked")}else{t.Log("SKIP IPv6 positive baseline absent")}
+ ctx,c=context.WithTimeout(context.Background(),30*time.Second)
+ dns,e:=dnsProbe(ctx);c()
+ if e!=nil{t.Error("DNS resolver observation inconclusive:",e)}else{t.Log("DNS observed:",dns);if !strings.Contains(strings.ToLower(dns),"cloudflare"){t.Error("DNS resolver does not identify Cloudflare; investigate")}}
+ // Stop the actual core and verify before the independent fifteen-second watchdog unlocks.
+ ready:=filepath.Join(t.TempDir(),"ready")
+ wd:=exec.Command(guard,"watchdog",ready);if e=wd.Start();e!=nil{t.Fatal(e)}
+ waitFor(t,"watchdog ready",5,func()bool{_,e:=os.Stat(ready);return e==nil})
+ clock:=time.Now()
+ if e=exec.Command("taskkill","/IM","xray.exe","/F").Run();e!=nil{t.Error("kill Xray:",e)}
+ blocked:=probes()
+ t.Logf("CRASH endpoints=%v",blocked)
+ on,err:=guardPresent()
+ if time.Since(clock)>12*time.Second||err!=nil||!on{t.Error("invalid crash measurement; guard no longer confirmed")}
+ for n,v:=range blocked{if v{t.Errorf("LEAK after actual Xray termination: %s",n)}else if tunnelProbes[n]||baseProbe[n]{t.Log("PASS blocked "+n)}else{t.Log("SKIP no positive control "+n)}}
+ if e=wd.Wait();e!=nil{t.Fatal("15s watchdog",e)}
+ waitFor(t,"network restored by watchdog",25,func()bool{return nativeIP()==baseline})
+ t.Log("PASS watchdog restored original internet")
+ // A crash message is modal; acknowledge it before attempting a real reconnect.
+ dlg:=call(u,"FindWindowW",w("#32770"),w("Rouge VPN"));if dlg!=0{call(u,"PostMessageW",dlg,0x111,1,0)}
+ click(101)
+ waitFor(t,"reconnected real VPN",60,func()bool{return nativeIP()==server})
+ t.Log("PASS real reconnect after Xray failure")
+ click(101)
+ waitFor(t,"intentional disconnect",35,func()bool{on,e:=guardPresent();return e==nil&&!on&&nativeIP()==baseline})
+ t.Log("PASS intentional disconnect restored direct internet")
+}
