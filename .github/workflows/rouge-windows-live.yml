@@ -96,7 +96,9 @@ jobs:
           Copy-Item windows-desktop-ci/live_acceptance_test.go $root
           python windows-desktop-ci/apply_dns_fix.py $root
           if($LASTEXITCODE){throw 'DNS compatibility patch failed'}
-          gofmt -w (Join-Path $root 'core.go')
+          python windows-desktop-ci/apply_lifecycle_fix.py $root
+          if($LASTEXITCODE){throw 'Lifecycle fix failed'}
+          gofmt -w (Join-Path $root 'core.go') (Join-Path $root 'main_windows.go')
           $gdir=Join-Path $env:RUNNER_TEMP 'rouge-live-guard'
           New-Item -ItemType Directory -Force $gdir | Out-Null
           Copy-Item (Join-Path $root 'guard_windows.go') $gdir
