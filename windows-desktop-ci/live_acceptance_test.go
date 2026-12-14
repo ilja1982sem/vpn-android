@@ -6,6 +6,7 @@ import (
  "context"
  "crypto/rand"
  "encoding/binary"
+ "encoding/json"
  "fmt"
  "net"
  "os"
@@ -96,6 +97,24 @@ func TestLiveDesktop(t *testing.T){
  button:=call(u,"GetDlgItem",window,101)
  buttonText:=func()string{var b [128]uint16;var result uintptr;call(u,"SendMessageTimeoutW",button,0x000D,uintptr(len(b)),uintptr(unsafe.Pointer(&b[0])),2,1000,uintptr(unsafe.Pointer(&result)));return syscall.UTF16ToString(b[:])}
  waitButton:=func(want string){waitFor(t,"button "+want,25,func()bool{return call(u,"IsWindowEnabled",button)!=0&&buttonText()==want})}
+ waitButton("Подключить")
+ // Native settings controls: persisted theme, tray, auto-connect and routing toggle.
+ readPrefs:=func() preferences {var p preferences;b,e:=os.ReadFile(prefs);if e==nil{_ = json.Unmarshal(b,&p)};return p}
+ click(112)
+ click(114);waitFor(t,"light theme saved",5,func()bool{return !readPrefs().Dark})
+ click(114);waitFor(t,"dark theme saved",5,func()bool{return readPrefs().Dark})
+ click(115);waitFor(t,"tray preference saved",5,func()bool{return readPrefs().Tray})
+ call(u,"PostMessageW",window,0x10,0,0)
+ waitFor(t,"window hidden to tray",5,func()bool{return call(u,"IsWindowVisible",window)==0})
+ call(u,"PostMessageW",window,0x8002,0,0x202)
+ waitFor(t,"window restored from tray",5,func()bool{return call(u,"IsWindowVisible",window)!=0})
+ click(115);waitFor(t,"tray disabled",5,func()bool{return !readPrefs().Tray})
+ click(116);waitFor(t,"autoconnect preference saved",5,func()bool{return readPrefs().AutoConnect})
+ click(116);waitFor(t,"autoconnect preference disabled",5,func()bool{return !readPrefs().AutoConnect})
+ t.Log("PASS native theme, tray hide/restore and auto-connect preference")
+ click(110);click(113);waitFor(t,"split mode saved",5,func()bool{return !readPrefs().Full})
+ click(113);waitFor(t,"full mode saved",5,func()bool{return readPrefs().Full})
+ t.Log("PASS actual GUI routing mode selection and persisted preferences")
  click(101)
  waitFor(t,"live VPN exit IP",65,func()bool{return nativeIP()==server})
  if on,e:=guardPresent();e!=nil||!on{t.Fatal("persistent guard not armed")}
@@ -109,6 +128,15 @@ func TestLiveDesktop(t *testing.T){
  ctx,c=context.WithTimeout(context.Background(),30*time.Second)
  dns,e:=dnsProbe(ctx);c()
  if e!=nil{t.Error("DNS resolver observation inconclusive:",e)}else{t.Log("DNS observed:",dns);for _,line:=range strings.Split(dns,"\r\n"){if !strings.Contains(strings.ToLower(line),"cloudflare")&&!strings.Contains(line,"13335"){t.Error("Unexpected DNS resolver:",line)}}}
+ // Prove ordinary disconnect before inducing an unrelated crash.
+ click(101)
+ waitButton("Подключить")
+ waitFor(t,"ordinary disconnect before crash",35,func()bool{on,e:=guardPresent();return e==nil&&!on&&nativeIP()==baseline})
+ t.Log("PASS normal disconnect before crash")
+ click(101)
+ waitButton("Отключить")
+ waitFor(t,"second live connection",30,func()bool{return nativeIP()==server})
+ t.Log("PASS second connection before crash")
  // Stop the actual core and verify before the independent fifteen-second watchdog unlocks.
  ready:=filepath.Join(t.TempDir(),"ready")
  wd:=exec.Command(guard,"watchdog",ready);if e=wd.Start();e!=nil{t.Fatal(e)}
@@ -123,8 +151,7 @@ func TestLiveDesktop(t *testing.T){
  if e=wd.Wait();e!=nil{t.Fatal("15s watchdog",e)}
  waitFor(t,"network restored by watchdog",25,func()bool{return nativeIP()==baseline})
  t.Log("PASS watchdog restored original internet")
- // A crash message is modal; acknowledge it before attempting a real reconnect.
- dlg:=call(u,"FindWindowW",w("#32770"),w("Rouge VPN"));if dlg!=0{call(u,"PostMessageW",dlg,0x111,1,0)}
+ // Fixed candidate publishes the new state without a modal dialog.
  waitButton("Переподключить")
  click(101)
  waitFor(t,"reconnected real VPN",60,func()bool{return nativeIP()==server})
