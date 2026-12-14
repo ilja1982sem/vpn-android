@@ -14,3 +14,10 @@
 - Run 49300834325 tests corrected lifecycle, actual logon task creation/removal and Edge WebRTC comparison. Await final job evidence before marking these as PASS. IPv6 positive baseline remains absent; actual BitTorrent and Rabisu production update not yet tested.
 
 - Run 49300834325 completed its live test with failure: Windows logon task creation/removal PASS; theme, tray, auto-connect preference, mode persistence PASS again. Edge WebRTC positive baseline confirmed (public srflx = runner IP). Native external-IP wait reached VPN IP, but the client remained busy and the subsequent button-state wait timed out (guard still present). Thus corrected shutdown, crash/reconnect and WebRTC through VPN were not reached in this run; do not mark PASS. Cleanup completed. Candidate remains unreleased.
+
+## Lifecycle readiness follow-up (run 49306210552)
+- Overall PASS. Source candidate checks native interface by LUID/index and logs bounded connection readiness. First attempt verified VPS IP and interface up; GUI received connected state. The earlier friendly-name enumeration failure remains a hypothesis, not a proven sole cause.
+- Actual Windows GUI normal disconnect, second connection, forced Xray crash, new TCP/UDP DNS blocked, independent 15-second watchdog restored direct internet, reconnect, intentional disconnect: all PASS.
+- Microsoft Edge WebRTC positive control srflx 172.200.165.243; with VPN srflx/public candidates only 5.10.223.24; PASS for observed browser candidates. DNS Cloudflare Turkey and arbitrary UDP STUN exit 5.10.223.24 reconfirmed.
+- Windows logon task creation/removal, themes, tray, mode preference, auto-connect preference PASS. External IPv6 still lacks positive baseline.
+- Independent auto-connect/split/P2P/stability workflow 49307164665 and protected signed update test 49307574693 launched. Their results are not yet accepted. Production Rabisu update origin not published; no Android/server changes.
