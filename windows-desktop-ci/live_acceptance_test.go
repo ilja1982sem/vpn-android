@@ -62,6 +62,18 @@ func stunIP() (string,error) {
  }
  return "",fmt.Errorf("no IPv4 XOR-MAPPED-ADDRESS")
 }
+type browserICE struct { State string `json:"state"`; Public []string `json:"public_ips"`; SRFLX []string `json:"srflx_ips"`; Count int `json:"candidate_count"` }
+func browserProbe(t *testing.T) (browserICE,error) {
+ var result browserICE
+ path:=os.Getenv("ROUGE_WEBRTC_PROBE")
+ if path==""{return result,fmt.Errorf("browser probe not configured")}
+ ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
+ raw,e:=exec.CommandContext(ctx,"python",path).Output()
+ if e!=nil{return result,e}
+ if e=json.Unmarshal(raw,&result);e!=nil{return result,e}
+ return result,nil
+}
+func hasIP(values []string,ip string) bool {for _,v:=range values{if v==ip{return true}};return false}
 func TestLiveDesktop(t *testing.T){
  if os.Getenv("ROUGE_LIVE")!="1"{t.Skip("requires private live profile")}
  installed:=filepath.Join(os.Getenv("ProgramFiles"),"Rouge VPN","RougeVPN.exe")
@@ -78,6 +90,7 @@ func TestLiveDesktop(t *testing.T){
  defer func(){
   if app!=nil&&app.Process!=nil{_ = app.Process.Kill();_ = app.Wait()}
   _=exec.Command("taskkill","/IM","xray.exe","/F").Run()
+  _=exec.Command("schtasks.exe","/Delete","/TN","Rouge VPN - Logon","/F").Run()
   if e:=unlockGuard();e!=nil{t.Error("final WFP cleanup",e);return}
   _=exec.Command("schtasks.exe","/Delete","/TN",task,"/F").Run()
  }()
@@ -85,6 +98,7 @@ func TestLiveDesktop(t *testing.T){
  baseline:=nativeIP();if baseline==""||baseline==server{t.Fatal("invalid baseline")}
  baseProbe:=probes();t.Logf("BASELINE ip=%s endpoints=%v",baseline,baseProbe)
  directSTUN,_:=stunIP();t.Log("BASELINE STUN mapped IP:",directSTUN)
+ directICE,iceErr:=browserProbe(t);t.Logf("BASELINE WebRTC: %+v error=%v",directICE,iceErr)
  ctx,c:=context.WithTimeout(context.Background(),3*time.Minute)
  e=prepare(ctx,filepath.Join(root,"core-"+coreVersion),func(s string){t.Log(s)});c();if e!=nil{t.Fatal("core preparation",e)}
  prefs:=filepath.Join(os.Getenv("APPDATA"),"RougeVPN","preferences.json")
@@ -96,11 +110,21 @@ func TestLiveDesktop(t *testing.T){
  click:=func(id uintptr){call(u,"PostMessageW",window,0x111,id,0)}
  button:=call(u,"GetDlgItem",window,101)
  buttonText:=func()string{var b [128]uint16;var result uintptr;call(u,"SendMessageTimeoutW",button,0x000D,uintptr(len(b)),uintptr(unsafe.Pointer(&b[0])),2,1000,uintptr(unsafe.Pointer(&result)));return syscall.UTF16ToString(b[:])}
- waitButton:=func(want string){waitFor(t,"button "+want,25,func()bool{return call(u,"IsWindowEnabled",button)!=0&&buttonText()==want})}
+ waitButton:=func(want string){
+  end:=time.Now().Add(25*time.Second)
+  for time.Now().Before(end){if call(u,"IsWindow",window)==0{t.Fatal("GUI window disappeared while waiting for "+want)};if call(u,"IsWindowEnabled",button)!=0&&buttonText()==want{return};time.Sleep(500*time.Millisecond)}
+  on,err:=guardPresent();t.Fatalf("timeout: button %s; observed=%q enabled=%v guard=%v guard_err=%v",want,buttonText(),call(u,"IsWindowEnabled",button)!=0,on,err)
+ }
  waitButton("Подключить")
  // Native settings controls: persisted theme, tray, auto-connect and routing toggle.
  readPrefs:=func() preferences {var p preferences;b,e:=os.ReadFile(prefs);if e==nil{_ = json.Unmarshal(b,&p)};return p}
  click(112)
+ // Verify the actual Windows scheduled task is created and deleted, not only a preference.
+ click(117)
+ waitFor(t,"Windows logon task created",15,func()bool{return exec.Command("schtasks.exe","/Query","/TN","Rouge VPN - Logon").Run()==nil})
+ click(117)
+ waitFor(t,"Windows logon task removed",15,func()bool{return exec.Command("schtasks.exe","/Query","/TN","Rouge VPN - Logon").Run()!=nil})
+ t.Log("PASS Windows scheduled logon task creation and removal")
  click(114);waitFor(t,"light theme saved",5,func()bool{return !readPrefs().Dark})
  click(114);waitFor(t,"dark theme saved",5,func()bool{return readPrefs().Dark})
  click(115);waitFor(t,"tray preference saved",5,func()bool{return readPrefs().Tray})
@@ -128,6 +152,12 @@ func TestLiveDesktop(t *testing.T){
  ctx,c=context.WithTimeout(context.Background(),30*time.Second)
  dns,e:=dnsProbe(ctx);c()
  if e!=nil{t.Error("DNS resolver observation inconclusive:",e)}else{t.Log("DNS observed:",dns);for _,line:=range strings.Split(dns,"\r\n"){if !strings.Contains(strings.ToLower(line),"cloudflare")&&!strings.Contains(line,"13335"){t.Error("Unexpected DNS resolver:",line)}}}
+ // Compare actual Edge ICE candidates while connected against a positive direct baseline.
+ tunnelICE,iceTunnelErr:=browserProbe(t);t.Logf("TUNNEL WebRTC: %+v error=%v",tunnelICE,iceTunnelErr)
+ if iceTunnelErr!=nil {t.Error("WebRTC browser probe failed:",iceTunnelErr)} else {
+  for _,ip:=range tunnelICE.Public{if ip!=server{t.Error("Unexpected public WebRTC candidate:",ip)}}
+  if iceErr==nil&&hasIP(directICE.SRFLX,baseline)&&hasIP(tunnelICE.SRFLX,server){t.Log("PASS browser WebRTC srflx changed from runner to VPN; no other public candidate observed")}else{t.Log("SKIP browser WebRTC positive baseline or VPN candidate absent; not proof of no leak")}
+ }
  // Prove ordinary disconnect before inducing an unrelated crash.
  click(101)
  waitButton("Подключить")
