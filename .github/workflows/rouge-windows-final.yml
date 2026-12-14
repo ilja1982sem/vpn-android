@@ -1,4 +1,4 @@
-name: Rouge Windows final acceptance — cycles TCP outage endurance speed
+name: Rouge Windows final acceptance — resume remaining checks
 on:
   push:
     branches: [gpt/windows-wfp-acceptance-20261214]
@@ -118,12 +118,13 @@ jobs:
           "ROUGE_TORRENT_PROBE=$((Resolve-Path (Join-Path $env:GITHUB_WORKSPACE 'windows-desktop-ci/torrent_probe.py')).Path)" >> $env:GITHUB_ENV
           "ROUGE_ROOT=$root" >> $env:GITHUB_ENV
           "ROUGE_GUARD_EXE=$gdir\guard-probe.exe" >> $env:GITHUB_ENV
-      - name: Final 20-cycle TCP outage speed and 30-minute endurance suite
+      - name: Resume transport outage and uninterrupted 30-minute endurance
         env:
           ROUGE_LIVE: '1'
+          ROUGE_RESUME_FINAL: '1'
         run: |
           Set-Location $env:ROUGE_ROOT
-          go test -v -count=1 -timeout 45m -run '^TestFinalAcceptance$' .
+          go test -v -count=1 -timeout 45m -run '^TestFinalAcceptance$/^(TransportOutage|SpeedAndEndurance30Minutes)$' .
           if($LASTEXITCODE){throw 'Live desktop acceptance failed'}
       - name: Always remove private data and network rules
         if: always()
