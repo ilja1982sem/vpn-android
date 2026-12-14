@@ -11,6 +11,8 @@ import (
  "path/filepath"
  "strings"
  "sync"
+ "syscall"
+ "unsafe"
  "testing"
  "time"
 )
@@ -69,17 +71,21 @@ func TestLiveDesktop(t *testing.T){
  var window uintptr
  waitFor(t,"native window",20,func()bool{window=call(u,"FindWindowW",w("RougeVPNWindow"),0);return window!=0})
  click:=func(id uintptr){call(u,"PostMessageW",window,0x111,id,0)}
+ button:=call(u,"GetDlgItem",window,101)
+ buttonText:=func()string{var b [128]uint16;var result uintptr;call(u,"SendMessageTimeoutW",button,0x000D,uintptr(len(b)),uintptr(unsafe.Pointer(&b[0])),2,1000,uintptr(unsafe.Pointer(&result)));return syscall.UTF16ToString(b[:])}
+ waitButton:=func(want string){waitFor(t,"button "+want,25,func()bool{return call(u,"IsWindowEnabled",button)!=0&&buttonText()==want})}
  click(101)
  waitFor(t,"live VPN exit IP",65,func()bool{return nativeIP()==server})
  if on,e:=guardPresent();e!=nil||!on{t.Fatal("persistent guard not armed")}
  if _,e:=tunnelLuid();e!=nil{t.Fatal(e)}
+ waitButton("Отключить")
  t.Log("PASS installed desktop connected to real VPS; exit IP="+server)
  tunnelProbes:=probes();t.Logf("TUNNEL endpoints=%v",tunnelProbes)
  if !tunnelProbes["tcp_cf"]&&!tunnelProbes["tcp_google"]{t.Fatal("no tunnel TCP positive control")}
  if tunnelProbes["ipv6"]{t.Error("IPv6 available despite IPv4-only policy")}else if baseProbe["ipv6"]{t.Log("PASS IPv6 endpoint blocked")}else{t.Log("SKIP IPv6 positive baseline absent")}
  ctx,c=context.WithTimeout(context.Background(),30*time.Second)
  dns,e:=dnsProbe(ctx);c()
- if e!=nil{t.Error("DNS resolver observation inconclusive:",e)}else{t.Log("DNS observed:",dns);if !strings.Contains(strings.ToLower(dns),"cloudflare"){t.Error("DNS resolver does not identify Cloudflare; investigate")}}
+ if e!=nil{t.Error("DNS resolver observation inconclusive:",e)}else{t.Log("DNS observed:",dns);for _,line:=range strings.Split(dns,"\r\n"){if !strings.Contains(strings.ToLower(line),"cloudflare")&&!strings.Contains(line,"13335"){t.Error("Unexpected DNS resolver:",line)}}}
  // Stop the actual core and verify before the independent fifteen-second watchdog unlocks.
  ready:=filepath.Join(t.TempDir(),"ready")
  wd:=exec.Command(guard,"watchdog",ready);if e=wd.Start();e!=nil{t.Fatal(e)}
@@ -96,10 +102,13 @@ func TestLiveDesktop(t *testing.T){
  t.Log("PASS watchdog restored original internet")
  // A crash message is modal; acknowledge it before attempting a real reconnect.
  dlg:=call(u,"FindWindowW",w("#32770"),w("Rouge VPN"));if dlg!=0{call(u,"PostMessageW",dlg,0x111,1,0)}
+ waitButton("Переподключить")
  click(101)
  waitFor(t,"reconnected real VPN",60,func()bool{return nativeIP()==server})
+ waitButton("Отключить")
  t.Log("PASS real reconnect after Xray failure")
  click(101)
  waitFor(t,"intentional disconnect",35,func()bool{on,e:=guardPresent();return e==nil&&!on&&nativeIP()==baseline})
+ waitButton("Подключить")
  t.Log("PASS intentional disconnect restored direct internet")
 }
