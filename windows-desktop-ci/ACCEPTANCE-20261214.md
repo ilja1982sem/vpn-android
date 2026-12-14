@@ -21,3 +21,8 @@
 - Microsoft Edge WebRTC positive control srflx 172.200.165.243; with VPN srflx/public candidates only 5.10.223.24; PASS for observed browser candidates. DNS Cloudflare Turkey and arbitrary UDP STUN exit 5.10.223.24 reconfirmed.
 - Windows logon task creation/removal, themes, tray, mode preference, auto-connect preference PASS. External IPv6 still lacks positive baseline.
 - Independent auto-connect/split/P2P/stability workflow 49307164665 and protected signed update test 49307574693 launched. Their results are not yet accepted. Production Rabisu update origin not published; no Android/server changes.
+
+## Independent network and protected update results
+- 49307164665 PASS: real autoconnect full/split, repeat Edge WebRTC with baseline srflx 57.154.216.241 and VPN srflx 5.10.223.24; legal official Ubuntu metadata/tracker/peer handshake without any piece or content transfer; 6 fresh IP/WFP observations over at least 50 seconds; direct RU echo 57.154.216.241, full RU echo 5.10.223.24, split RU echo 57.154.216.241, split foreign echo 5.10.223.24. Peer-observed IP not separately measured. The RU test endpoint is https://whatismyip.ru/api/ip; results demonstrate the tested domain policy, not every domain.
+- 49307574693 PASS: native signed TLS manifest and installer download through a bounded local SOCKS5 fixture while actual persistent WFP blocked direct TCP; independent 15-second watchdog used. Installer update/uninstall and unit tests passed. This is not a production Rabisu update test and uses original fixture plus expanded test harness.
+- 49308089938 owner-crash and retained UDP test launched; 49308262534 corrected-source protected installer handoff launched. Await final evidence; no release or server changes.
