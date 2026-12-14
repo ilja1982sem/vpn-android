@@ -1,0 +1,40 @@
+--- a/core.go
++++ b/core.go
+@@ -228,13 +228,16 @@
+ 	}
+ 	return ip.String(), nil
+ }
++func validDNSID(id string) bool {
++	return regexp.MustCompile(`^[0-9a-fA-F]{1,32}$`).MatchString(id)
++}
+ func dnsProbe(ctx context.Context) (string, error) {
+ 	b, e := get(ctx, "https://bash.ws/id", "tcp4")
+ 	if e != nil {
+ 		return "", e
+ 	}
+ 	id := strings.TrimSpace(string(b))
+-	if !regexp.MustCompile(`^[0-9]{1,20}$`).MatchString(id) {
++	if !validDNSID(id) {
+ 		return "", errors.New("invalid test id")
+ 	}
+ 	var wg sync.WaitGroup
+@@ -251,7 +254,7 @@
+ 	case <-ctx.Done():
+ 		return "", ctx.Err()
+ 	}
+-	b, e = get(ctx, "https://bash.ws/dnsleak/test/"+id+"?json", "tcp4")
++	b, e = get(ctx, "https://bash.ws/dnsleak/test/"+id+"?json=2", "tcp4")
+ 	if e != nil {
+ 		return "", e
+ 	}
+@@ -266,7 +269,9 @@
+ 			if net.ParseIP(ip) == nil {
+ 				continue
+ 			}
+-			info := strings.TrimSpace(str(r["asn"]) + " " + str(r["country_name"]))
++			asn := ""
++			if r["asn"] != nil { asn = fmt.Sprint(r["asn"]) }
++			info := strings.TrimSpace(asn + " " + str(r["country_name"]))
+ 			info = strings.ReplaceAll(strings.ReplaceAll(info, "\n", " "), "\r", " ")
+ 			if len(info) > 160 {
+ 				info = info[:160]
