@@ -54,6 +54,10 @@ func testProtectedHTTPS(t *testing.T, base string, m releaseManifest) {
  if on,e:=guardPresent();e!=nil||on{t.Fatal("dirty WFP baseline")}
  probe:=func()bool{c,e:=net.DialTimeout("tcp4","1.1.1.1:443",time.Second);if e!=nil{return false};c.Close();return true}
  if !probe(){t.Fatal("no direct TCP positive control")}
+ const task="RougeProtectedUpdateEmergency"
+ ps:=fmt.Sprintf("$a=New-ScheduledTaskAction -Execute '%s' -Argument 'unlock'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1); Register-ScheduledTask -TaskName '%s' -Action $a -Trigger $t -User SYSTEM -RunLevel Highest -Force | Out-Null",strings.ReplaceAll(helper,"'","''"),task)
+ if b,e:=exec.Command("powershell.exe","-NoProfile","-NonInteractive","-Command",ps).CombinedOutput();e!=nil{t.Fatalf("cleanup task: %v %s",e,b)}
+ defer func(){if e:=unlockGuard();e!=nil{t.Error(e);return};_=exec.Command("schtasks.exe","/Delete","/TN",task,"/F").Run()}()
  ready:=filepath.Join(t.TempDir(),"ready")
  wd:=exec.Command(helper,"watchdog",ready);if e=wd.Start();e!=nil{t.Fatal(e)}
  defer func(){_=wd.Wait();if e:=unlockGuard();e!=nil{t.Error(e)}}()
