@@ -1,6 +1,6 @@
 """Minimal legal BitTorrent protocol smoke test: Ubuntu metadata, tracker, peer handshake.
 No piece requests or payload transfers. Does not independently attest the peer-observed IP."""
-import hashlib, os, random, socket, struct, time, urllib.parse, urllib.request, json
+import hashlib, os, random, socket, struct, time, urllib.parse, urllib.request, json, ipaddress
 def decode(data, i=0, capture=False):
     c=data[i:i+1]
     if c==b"i":
@@ -62,7 +62,7 @@ if not peers:raise RuntimeError("no IPv4 peers returned by legal torrent tracker
 handshake=False
 try:
     for host,p in peers[:8]:
-        if not p:continue
+        if not p or not ipaddress.ip_address(host).is_global:continue
         try:
             with socket.create_connection((host,p),timeout=2) as c:
                 c.settimeout(2);c.sendall(b"\x13BitTorrent protocol"+b"\x00"*8+ih+pid)
