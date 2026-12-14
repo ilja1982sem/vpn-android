@@ -31,6 +31,17 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6768db430a655fb3fae18225cc405ae04bbc09133220448a84834a8a24e9cc6d'){throw 'Source integrity failed'}
           Expand-Archive $zip -DestinationPath $root -Force
           Copy-Item windows-desktop-ci/update_acceptance_test.go $root
+          Copy-Item windows-desktop-ci/protected_update_acceptance_test.go $root
+          $gdir=Join-Path $env:RUNNER_TEMP 'rouge-update-guard'
+          New-Item -ItemType Directory -Force $gdir | Out-Null
+          Copy-Item (Join-Path $root 'guard_windows.go') $gdir
+          Copy-Item (Join-Path $root 'go.mod') $gdir
+          Copy-Item windows-ci/guard-probe.go (Join-Path $gdir 'main.go')
+          Push-Location $gdir
+          go build -trimpath -o guard-probe.exe .
+          if($LASTEXITCODE){throw 'Guard helper failed'}
+          Pop-Location
+          "ROUGE_GUARD_EXE=$gdir\guard-probe.exe" >> $env:GITHUB_ENV
           Copy-Item windows-desktop-ci/installer_acceptance_test.go (Join-Path $root 'installer')
           "ROUGE_ROOT=$root" >> $env:GITHUB_ENV
       - name: Build native 0.3.0 and test-only 0.3.1 installer
@@ -72,6 +83,7 @@ jobs:
       - name: Final cleanup
         if: always()
         run: |
+          if($env:ROUGE_GUARD_EXE -and (Test-Path $env:ROUGE_GUARD_EXE)){ & $env:ROUGE_GUARD_EXE unlock }
           Get-Process RougeVPN,xray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           $exe=Join-Path $env:ProgramFiles 'Rouge VPN\RougeVPN.exe'
           if(Test-Path $exe){Start-Process $exe -ArgumentList '--unlock' -Wait}
