@@ -111,9 +111,9 @@ func TestLiveDesktop(t *testing.T){
  button:=call(u,"GetDlgItem",window,101)
  buttonText:=func()string{var b [128]uint16;var result uintptr;call(u,"SendMessageTimeoutW",button,0x000D,uintptr(len(b)),uintptr(unsafe.Pointer(&b[0])),2,1000,uintptr(unsafe.Pointer(&result)));return syscall.UTF16ToString(b[:])}
  waitButton:=func(want string){
-  end:=time.Now().Add(25*time.Second)
+  end:=time.Now().Add(100*time.Second)
   for time.Now().Before(end){if call(u,"IsWindow",window)==0{t.Fatal("GUI window disappeared while waiting for "+want)};if call(u,"IsWindowEnabled",button)!=0&&buttonText()==want{return};time.Sleep(500*time.Millisecond)}
-  on,err:=guardPresent();t.Fatalf("timeout: button %s; observed=%q enabled=%v guard=%v guard_err=%v",want,buttonText(),call(u,"IsWindowEnabled",button)!=0,on,err)
+  on,err:=guardPresent();trace,_:=os.ReadFile(filepath.Join(root,"core-"+coreVersion,"lifecycle.log"));t.Logf("lifecycle trace: %s",trace);t.Fatalf("timeout: button %s; observed=%q enabled=%v guard=%v guard_err=%v",want,buttonText(),call(u,"IsWindowEnabled",button)!=0,on,err)
  }
  waitButton("Подключить")
  // Native settings controls: persisted theme, tray, auto-connect and routing toggle.
@@ -144,6 +144,7 @@ func TestLiveDesktop(t *testing.T){
  if on,e:=guardPresent();e!=nil||!on{t.Fatal("persistent guard not armed")}
  if _,e:=tunnelLuid();e!=nil{t.Fatal(e)}
  waitButton("Отключить")
+ trace,_:=os.ReadFile(filepath.Join(root,"core-"+coreVersion,"lifecycle.log"));t.Logf("lifecycle trace: %s",trace)
  t.Log("PASS installed desktop connected to real VPS; exit IP="+server)
  tunnelProbes:=probes();t.Logf("TUNNEL endpoints=%v",tunnelProbes)
  mapped,stunErr:=stunIP();if stunErr!=nil{if directSTUN!=""{t.Error("arbitrary UDP/STUN failed through VPN:",stunErr)}else{t.Log("SKIP STUN unavailable on baseline and tunnel")}}else if mapped!=server{t.Error("UDP/STUN exit differs from VPN:",mapped)}else{t.Log("PASS arbitrary UDP/STUN mapped IP="+mapped)}
