@@ -124,6 +124,19 @@ func finalSpeed(t *testing.T,label string) []float64{
  sort.Float64s(out);return out
 }
 
+// The TUN stack can accept a local TCP handshake before the remote server
+// is reachable. Check a fresh authenticated HTTPS response, not SYN success.
+func finalRemoteDNS(host,ip,path string) bool{
+ ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second);defer cancel()
+ tr:=&http.Transport{Proxy:nil,DisableKeepAlives:true,TLSClientConfig:&tls.Config{ServerName:host,MinVersion:tls.VersionTLS12},DialContext:func(ctx context.Context,_,addr string)(net.Conn,error){return (&net.Dialer{Timeout:2*time.Second}).DialContext(ctx,"tcp4",net.JoinHostPort(ip,"443"))}}
+ defer tr.CloseIdleConnections()
+ client:=&http.Client{Transport:tr,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ req,e:=http.NewRequestWithContext(ctx,"GET","https://"+host+path,nil);if e!=nil{return false}
+ req.Header.Set("Accept","application/dns-json");req.Header.Set("Cache-Control","no-cache")
+ resp,e:=client.Do(req);if e!=nil{return false};defer resp.Body.Close()
+ b,e:=io.ReadAll(io.LimitReader(resp.Body,65536))
+ return e==nil&&resp.StatusCode==200&&strings.Contains(string(b),"\"Status\"")&&strings.Contains(string(b),"\"Answer\"")
+}
 func TestFinalAcceptance(t *testing.T){
  if os.Getenv("ROUGE_LIVE")!="1"{t.Skip("requires live profile")}
  _,server,e:=config(profile)
@@ -178,6 +191,8 @@ func TestFinalAcceptance(t *testing.T){
  })
  t.Run("TransportOutage",func(t *testing.T){
   s:=newFinalSession(t,server,guard,root,baseline);s.on()
+  if !finalRemoteDNS("cloudflare-dns.com","1.1.1.1","/dns-query?name=example.com&type=A")||!finalRemoteDNS("dns.google","8.8.8.8","/resolve?name=example.com&type=A"){t.Fatal("remote HTTPS DNS positive control failed")}
+  if !probes()["udp_dns"]{t.Fatal("UDP DNS positive control failed")}
   // Block only transport to this VPN endpoint, not the physical NIC or CI management.
   // Local SYSTEM task removes the test rule even if runner loses contact.
   name:="RougeFinalTransportOutage"
@@ -194,7 +209,14 @@ func TestFinalAcceptance(t *testing.T){
    if e!=nil||!on{t.Fatal("guard lost during transport outage",e)}
    if ip==baseline||ip!=""&&ip!=server{t.Errorf("FAIL outage exposed direct IP: %s",ip)}
    if ip==server{t.Error("outage not established: VPN endpoint still reachable")}else{t.Logf("PASS outage sample %d: exit unavailable, guard active",i+1)}
-   b:=probes();for n,v:=range b{if v{t.Errorf("outage probe still reachable: %s (block not established or bypass)",n)}}
+   b:=probes()
+   var cf,google bool;var wg sync.WaitGroup;wg.Add(2)
+   go func(){defer wg.Done();cf=finalRemoteDNS("cloudflare-dns.com","1.1.1.1","/dns-query?name=example.com&type=A")}()
+   go func(){defer wg.Done();google=finalRemoteDNS("dns.google","8.8.8.8","/resolve?name=example.com&type=A")}()
+   wg.Wait()
+   t.Logf("OUTAGE sample=%d local_tcp_cf=%v local_tcp_google=%v authenticated_remote_cf=%v authenticated_remote_google=%v udp_dns=%v ipv6=%v",i+1,b["tcp_cf"],b["tcp_google"],cf,google,b["udp_dns"],b["ipv6"])
+   if cf||google||b["udp_dns"]||b["ipv6"]{t.Error("remote payload or UDP/IPv6 reachable during blocked VPN transport")}
+   if !cf&&!google&&!b["udp_dns"]&&!b["ipv6"]&&ip==""{t.Log("PASS outage: no authenticated remote HTTPS or UDP DNS response")}
   }
   if e:=finalPS(remove);e!=nil{t.Fatal(e)}
   waitFor(t,"automatic recovery after transport restored",45,func()bool{return nativeIP()==server})
@@ -205,7 +227,8 @@ func TestFinalAcceptance(t *testing.T){
  })
  t.Run("SpeedAndEndurance30Minutes",func(t *testing.T){
   s:=newFinalSession(t,server,guard,root,baseline)
-  direct:=finalSpeed(t,"direct");s.on();vpn:=finalSpeed(t,"VPN")
+  var direct,vpn []float64
+  if os.Getenv("ROUGE_RESUME_FINAL")!="1"{direct=finalSpeed(t,"direct")};s.on();if os.Getenv("ROUGE_RESUME_FINAL")!="1"{vpn=finalSpeed(t,"VPN")}
   if len(direct)==3&&len(vpn)==3{t.Logf("SPEED median direct=%.2f Mbps VPN=%.2f Mbps ratio=%.1f%% (3 x 1MiB per mode, not line capacity)",direct[1],vpn[1],100*vpn[1]/direct[1])}
   start:=time.Now()
   passed:=0
