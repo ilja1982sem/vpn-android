@@ -123,18 +123,7 @@ jobs:
           ROUGE_LIVE: '1'
         run: |
           Set-Location $env:ROUGE_ROOT
-          go test -v -count=1 -timeout 8m -run '^TestLiveIndependent .
-          if($LASTEXITCODE){throw 'Live desktop acceptance failed'}
-      - name: Always remove private data and network rules
-        if: always()
-        run: |
-          Get-Process RougeVPN,xray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if($env:ROUGE_GUARD_EXE -and (Test-Path $env:ROUGE_GUARD_EXE)){ & $env:ROUGE_GUARD_EXE unlock }
-          Remove-Item (Join-Path $env:ProgramFiles 'Rouge VPN') -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $env:RUNNER_TEMP 'live-profile.json'),(Join-Path $env:RUNNER_TEMP 'live-private-key'),(Join-Path $env:RUNNER_TEMP 'rouge-live') -Recurse -Force -ErrorAction SilentlyContinue
-
-# Native connection readiness by LUID and bounded trace.
- .
+          go test -v -count=1 -timeout 8m -run '^TestLiveIndependent$' .
           if($LASTEXITCODE){throw 'Live desktop acceptance failed'}
       - name: Always remove private data and network rules
         if: always()
