@@ -4,6 +4,9 @@ package main
 
 import (
  "bytes"
+ "fmt"
+ "net"
+ "strings"
  "os"
  "os/exec"
  "path/filepath"
@@ -42,6 +45,16 @@ func TestNativeInstallUpdateRemove(t *testing.T) {
  select{case <-d:case <-time.After(5*time.Second):t.Fatal("GUI failed to stop")}
  if !alive{t.Fatal("native Rouge VPN window not observed")}
  t.Log("PASS real native GUI launch")
+ helper:=os.Getenv("ROUGE_GUARD_EXE")
+ if helper!=""{
+  const task="RougeInstallerEmergency"
+  ps:=fmt.Sprintf("$a=New-ScheduledTaskAction -Execute '%s' -Argument 'unlock'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1); Register-ScheduledTask -TaskName '%s' -Action $a -Trigger $t -User SYSTEM -RunLevel Highest -Force | Out-Null",strings.ReplaceAll(helper,"'","''"),task)
+  if b,e:=exec.Command("powershell.exe","-NoProfile","-NonInteractive","-Command",ps).CombinedOutput();e!=nil{t.Fatalf("cleanup task: %v %s",e,b)}
+  defer func(){if b,e:=exec.Command(helper,"unlock").CombinedOutput();e!=nil{t.Errorf("guard cleanup: %v %s",e,b);return};_=exec.Command("schtasks.exe","/Delete","/TN",task,"/F").Run()}()
+  c,e:=net.DialTimeout("tcp4","1.1.1.1:443",2*time.Second);if e!=nil{t.Fatal("no direct TCP positive control")};c.Close()
+  if b,e:=exec.Command(helper,"arm").CombinedOutput();e!=nil{t.Fatalf("guard arm: %v %s",e,b)}
+  t.Log("Persistent WFP armed before actual update installer handoff")
+ }
  // A second test-only installer uses its own compiled payload; invoke its actual update branch.
  p=exec.Command(next,"--update")
  if e=p.Start();e!=nil{t.Fatal(e)}
@@ -68,6 +81,13 @@ func TestNativeInstallUpdateRemove(t *testing.T) {
  _=exec.Command("taskkill","/IM","RougeVPN.exe","/F").Run()
  b,e:=os.ReadFile(prefs);if e!=nil||!bytes.Equal(b,original){t.Fatal("preferences changed during update")}
  t.Log("PASS actual update installer replaced payload and preserved preferences")
+ if helper!=""{
+  out,e:=exec.Command(helper,"status").CombinedOutput();if e!=nil||strings.TrimSpace(string(out))!="true"{t.Fatalf("persistent guard disappeared during update: %v %s",e,out)}
+  if c,e:=net.DialTimeout("tcp4","1.1.1.1:443",2*time.Second);e==nil{c.Close();t.Fatal("direct TCP available during protected update handoff")}
+  t.Log("PASS actual installer replacement and new GUI launch retained persistent WFP and blocked direct TCP")
+  if b,e:=exec.Command(helper,"unlock").CombinedOutput();e!=nil{t.Fatalf("guard unlock: %v %s",e,b)}
+ }
+
  if e:=remove(dir);e!=nil{t.Fatal(e)}
  if _,e:=os.Stat(installed);!os.IsNotExist(e){t.Fatal("installed executable remains")}
  if cmd("reg.exe","query",regkey,"/reg:64")==nil{t.Fatal("uninstall registry remains")}
