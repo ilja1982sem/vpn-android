@@ -21,6 +21,9 @@ jobs:
         with:
           go-version: '1.23.x'
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Materialize verified credential-free source
         run: |
           $ErrorActionPreference='Stop'
@@ -30,6 +33,11 @@ jobs:
           [IO.File]::WriteAllBytes($zip,[Convert]::FromBase64String((Get-Content windows-desktop-ci/source-0.3.0.zip.b64 -Raw).Trim()))
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6768db430a655fb3fae18225cc405ae04bbc09133220448a84834a8a24e9cc6d'){throw 'Source integrity failed'}
           Expand-Archive $zip -DestinationPath $root -Force
+          python windows-desktop-ci/apply_dns_fix.py $root
+          if($LASTEXITCODE){throw 'DNS compatibility patch failed'}
+          python windows-desktop-ci/apply_lifecycle_fix.py $root
+          if($LASTEXITCODE){throw 'Lifecycle patch failed'}
+          gofmt -w (Join-Path $root 'core.go') (Join-Path $root 'main_windows.go')
           Copy-Item windows-desktop-ci/update_acceptance_test.go $root
           Copy-Item windows-desktop-ci/protected_update_acceptance_test.go $root
           $gdir=Join-Path $env:RUNNER_TEMP 'rouge-update-guard'
