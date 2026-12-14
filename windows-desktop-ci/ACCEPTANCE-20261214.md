@@ -7,3 +7,8 @@
 - Source compatibility fix is staged as apply_dns_fix.py and dns-compatibility.patch; old 0.3.0 installer unchanged.
 - Not accepted: reliable GUI reconnect/disconnect sequence, existing flows, browser WebRTC, actual BitTorrent peer test, positive external IPv6 baseline, Windows 10/11 physical host, published update channel and connected-mode update handoff.
 - Public branch contains only sanitized source and encrypted per-run provisioning envelopes. Private runtime profiles cleaned by workflow. No server or Android changes.
+
+## Lifecycle follow-up
+- Run 49300032252: native theme, tray hide/restore, autoconnect preference and routing mode selection/persistence PASS. Full VPN exit, UDP STUN and Cloudflare DNS confirmed again. Normal disconnect timed out waiting for Connect even without a crash.
+- Source inspection found two lifecycle issues: blocking crash modal before apply(), and broadcast CTRL_BREAK from attached GUI console while only CTRL_C was ignored. The candidate lifecycle patch removes blocking crash modal, makes emergency unlock reachable before the instance mutex, and uses guarded CTRL_C with child-only kill fallback. This candidate is not yet a release.
+- Run 49300834325 tests corrected lifecycle, actual logon task creation/removal and Edge WebRTC comparison. Await final job evidence before marking these as PASS. IPv6 positive baseline remains absent; actual BitTorrent and Rabisu production update not yet tested.
