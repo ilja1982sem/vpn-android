@@ -1,4 +1,4 @@
-name: Rouge desktop live VPN acceptance
+name: Rouge desktop live VPN acceptance (DNS compatibility candidate)
 on:
   push:
     branches: [gpt/windows-wfp-acceptance-20261214]
@@ -94,6 +94,14 @@ jobs:
           Expand-Archive $zip -DestinationPath $root -Force
           Copy-Item (Join-Path $env:RUNNER_TEMP 'live-profile.json') (Join-Path $root 'profile.json') -Force
           Copy-Item windows-desktop-ci/live_acceptance_test.go $root
+          $patch=(Resolve-Path windows-desktop-ci/dns-compatibility.patch).Path
+          Push-Location $root
+          git apply --check $patch
+          if($LASTEXITCODE){throw 'DNS compatibility patch preflight failed'}
+          git apply $patch
+          if($LASTEXITCODE){throw 'DNS compatibility patch failed'}
+          gofmt -w core.go
+          Pop-Location
           $gdir=Join-Path $env:RUNNER_TEMP 'rouge-live-guard'
           New-Item -ItemType Directory -Force $gdir | Out-Null
           Copy-Item (Join-Path $root 'guard_windows.go') $gdir
