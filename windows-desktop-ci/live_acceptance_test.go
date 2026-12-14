@@ -4,6 +4,8 @@ package main
 
 import (
  "context"
+ "crypto/rand"
+ "encoding/binary"
  "fmt"
  "net"
  "os"
@@ -40,6 +42,25 @@ func probes()map[string]bool{
  wg.Add(1);go func(n string,f func()bool){defer wg.Done();v:=f();mu.Lock();r[n]=v;mu.Unlock()}(name,f)}
  wg.Wait();return r
 }
+func stunIP() (string,error) {
+ c,e:=net.DialTimeout("udp4","stun.l.google.com:19302",4*time.Second)
+ if e!=nil{return "",e};defer c.Close()
+ c.SetDeadline(time.Now().Add(4*time.Second))
+ b:=make([]byte,20);binary.BigEndian.PutUint16(b,1);binary.BigEndian.PutUint32(b[4:8],0x2112a442)
+ if _,e=rand.Read(b[8:]);e!=nil{return "",e}
+ if _,e=c.Write(b);e!=nil{return "",e}
+ resp:=make([]byte,2048);n,e:=c.Read(resp);if e!=nil{return "",e}
+ if n<20||binary.BigEndian.Uint16(resp)!=0x0101||string(resp[8:20])!=string(b[8:20]){return "",fmt.Errorf("invalid STUN reply")}
+ for pos:=20;pos+4<=n;{
+  typ:=binary.BigEndian.Uint16(resp[pos:]);size:=int(binary.BigEndian.Uint16(resp[pos+2:]));pos+=4
+  if pos+size>n{break}
+  if typ==0x20&&size>=8&&resp[pos+1]==1{
+   ip:=make(net.IP,4);for i:=0;i<4;i++{ip[i]=resp[pos+4+i]^b[4+i]};return ip.String(),nil
+  }
+  pos+=(size+3)&^3
+ }
+ return "",fmt.Errorf("no IPv4 XOR-MAPPED-ADDRESS")
+}
 func TestLiveDesktop(t *testing.T){
  if os.Getenv("ROUGE_LIVE")!="1"{t.Skip("requires private live profile")}
  installed:=filepath.Join(os.Getenv("ProgramFiles"),"Rouge VPN","RougeVPN.exe")
@@ -62,6 +83,7 @@ func TestLiveDesktop(t *testing.T){
  if on,e:=guardPresent();e!=nil||on{t.Fatal("dirty WFP baseline")}
  baseline:=nativeIP();if baseline==""||baseline==server{t.Fatal("invalid baseline")}
  baseProbe:=probes();t.Logf("BASELINE ip=%s endpoints=%v",baseline,baseProbe)
+ directSTUN,_:=stunIP();t.Log("BASELINE STUN mapped IP:",directSTUN)
  ctx,c:=context.WithTimeout(context.Background(),3*time.Minute)
  e=prepare(ctx,filepath.Join(root,"core-"+coreVersion),func(s string){t.Log(s)});c();if e!=nil{t.Fatal("core preparation",e)}
  prefs:=filepath.Join(os.Getenv("APPDATA"),"RougeVPN","preferences.json")
@@ -81,6 +103,7 @@ func TestLiveDesktop(t *testing.T){
  waitButton("Отключить")
  t.Log("PASS installed desktop connected to real VPS; exit IP="+server)
  tunnelProbes:=probes();t.Logf("TUNNEL endpoints=%v",tunnelProbes)
+ mapped,stunErr:=stunIP();if stunErr!=nil{if directSTUN!=""{t.Error("arbitrary UDP/STUN failed through VPN:",stunErr)}else{t.Log("SKIP STUN unavailable on baseline and tunnel")}}else if mapped!=server{t.Error("UDP/STUN exit differs from VPN:",mapped)}else{t.Log("PASS arbitrary UDP/STUN mapped IP="+mapped)}
  if !tunnelProbes["tcp_cf"]&&!tunnelProbes["tcp_google"]{t.Fatal("no tunnel TCP positive control")}
  if tunnelProbes["ipv6"]{t.Error("IPv6 available despite IPv4-only policy")}else if baseProbe["ipv6"]{t.Log("PASS IPv6 endpoint blocked")}else{t.Log("SKIP IPv6 positive baseline absent")}
  ctx,c=context.WithTimeout(context.Background(),30*time.Second)
