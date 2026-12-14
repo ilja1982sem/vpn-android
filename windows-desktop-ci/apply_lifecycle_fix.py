@@ -23,5 +23,38 @@ s=s[:start]+s[end:]
 anchor='\tmutex, _, me := k.NewProc("CreateMutexW").Call'
 if s.count(anchor)!=1: raise RuntimeError('mutex anchor')
 s=s.replace(anchor,block+'\n'+anchor,1)
+# CTRL_BREAK sent to group zero also hits the attached GUI. NULL/TRUE ignores
+# CTRL_C only. Use CTRL_C, verify ignore is enabled, and fall back to killing
+# only the owned child if graceful shutdown is not available.
+old='''\tif call(k, "AttachConsole", pid) != 0 {
+\t\tcall(k, "SetConsoleCtrlHandler", 0, 1)
+\t\tcall(k, "GenerateConsoleCtrlEvent", 1, 0)
+\t\tcall(k, "FreeConsole")
+\t\tcall(k, "SetConsoleCtrlHandler", 0, 0)
+\t\tselect {
+\t\tcase <-d:
+\t\t\treturn
+\t\tcase <-time.After(4 * time.Second):
+\t\t}
+\t}'''
+new='''\tif call(k, "AttachConsole", pid) != 0 {
+\t\tsent := false
+\t\tif call(k, "SetConsoleCtrlHandler", 0, 1) != 0 {
+\t\t\tsent = call(k, "GenerateConsoleCtrlEvent", 0, 0) != 0
+\t\t\t// Retain the ignore attribute until detached from the child console.
+\t\t\tcall(k, "FreeConsole")
+\t\t\tcall(k, "SetConsoleCtrlHandler", 0, 0)
+\t\t} else {
+\t\t\tcall(k, "FreeConsole")
+\t\t}
+\t\tif sent {
+\t\t\tselect {
+\t\t\tcase <-d:
+\t\t\t\treturn
+\t\t\tcase <-time.After(4 * time.Second):
+\t\t\t}
+\t\t}
+\t}'''
+s=once(s,old,new)
 p.write_text(s,encoding='utf-8',newline='\n')
 print('Applied non-modal lifecycle and CLI unlock fixes')
