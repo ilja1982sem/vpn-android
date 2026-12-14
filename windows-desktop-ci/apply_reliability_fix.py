@@ -108,7 +108,7 @@ func runConnect() {
    trace("connected state received by GUI")
    proc,done=p,d;busy=false;connected=true;locked=true
    text(status,"VPN подключён")
-   text(output,"Внешний IPv4 подтверждён: "+endpoint+"\\\\r\\\\nKill Switch: правила WFP установлены.")
+   text(output,"Внешний IPv4 подтверждён: "+endpoint+"\\r\\nKill Switch: правила WFP установлены.")
    apply()
    startUpdateCheck(false)
   })
@@ -141,7 +141,7 @@ s=s[:a]+'''func confirmConnectionIP(ctx context.Context)(string,error){
  if e==nil{return ip,nil}
  b,e:=get(ctx,"https://www.cloudflare.com/cdn-cgi/trace","tcp4")
  if e!=nil{return "",e}
- for _,line:=range strings.Split(string(b),"\\\\n"){
+ for _,line:=range strings.Split(string(b),"\\n"){
   if strings.HasPrefix(line,"ip="){
    ip:=net.ParseIP(strings.TrimSpace(strings.TrimPrefix(line,"ip=")))
    if ip!=nil&&ip.To4()!=nil{return ip.String(),nil}
