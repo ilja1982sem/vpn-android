@@ -75,3 +75,5 @@ jobs:
           Get-Process RougeVPN,xray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           $exe=Join-Path $env:ProgramFiles 'Rouge VPN\RougeVPN.exe'
           if(Test-Path $exe){Start-Process $exe -ArgumentList '--unlock' -Wait}
+
+# Repeat acceptance with Windows-compatible ECDSA test CA.
