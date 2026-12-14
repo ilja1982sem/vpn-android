@@ -77,3 +77,5 @@ jobs:
           if(Test-Path $exe){Start-Process $exe -ArgumentList '--unlock' -Wait}
 
 # Repeat acceptance with Windows-compatible ECDSA test CA.
+
+# Repeat with noninteractive local machine temporary trust store.
