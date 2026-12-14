@@ -5,6 +5,8 @@ package main
 import (
  "context"
  "crypto/ed25519"
+ "crypto/ecdsa"
+ "crypto/elliptic"
  "crypto/rand"
  "crypto/sha256"
  "crypto/tls"
@@ -36,12 +38,14 @@ func TestNativeHTTPSUpdate(t *testing.T) {
  m.Sig=base64.StdEncoding.EncodeToString(ed25519.Sign(priv,m.message()))
  manifest,_:=json.Marshal(m)
  // Trust a temporary, local-only test CA. No disabled TLS validation.
- caPub,caKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ caKey,e:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if e!=nil{t.Fatal(e)}
+ caPub:=&caKey.PublicKey
  now:=time.Now()
  ca:=&x509.Certificate{SerialNumber:big.NewInt(now.UnixNano()),Subject:pkix.Name{CommonName:"Rouge CI temporary test root"},NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour),IsCA:true,BasicConstraintsValid:true,KeyUsage:x509.KeyUsageCertSign|x509.KeyUsageCRLSign}
  caDER,e:=x509.CreateCertificate(rand.Reader,ca,ca,caPub,caKey);if e!=nil{t.Fatal(e)}
  caCert,e:=x509.ParseCertificate(caDER);if e!=nil{t.Fatal(e)}
- leafPub,leafKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ leafKey,e:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if e!=nil{t.Fatal(e)}
+ leafPub:=&leafKey.PublicKey
  leaf:=&x509.Certificate{SerialNumber:big.NewInt(now.UnixNano()+1),Subject:pkix.Name{CommonName:"Rouge CI local HTTPS"},NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour),IPAddresses:[]net.IP{net.ParseIP("127.0.0.1")},KeyUsage:x509.KeyUsageDigitalSignature,ExtKeyUsage:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
  leafDER,e:=x509.CreateCertificate(rand.Reader,leaf,caCert,leafPub,caKey);if e!=nil{t.Fatal(e)}
  certfile:=filepath.Join(t.TempDir(),"root.cer");if e=os.WriteFile(certfile,pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:caDER}),0600);e!=nil{t.Fatal(e)}
