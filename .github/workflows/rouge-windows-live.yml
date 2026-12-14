@@ -23,7 +23,8 @@ jobs:
       - name: Generate ephemeral profile recipient
         id: key
         run: |
-          python -m pip install --quiet cryptography
+          python -m pip install --quiet cryptography playwright
+          if($LASTEXITCODE){throw 'Python test dependencies failed'}
           @'
           import os,pathlib
           from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -112,6 +113,7 @@ jobs:
           New-Item -ItemType Directory -Force $install | Out-Null
           go build -trimpath -ldflags '-s -w -H windowsgui' -o (Join-Path $install 'RougeVPN.exe') .
           if($LASTEXITCODE){throw 'Live desktop build failed'}
+          "ROUGE_WEBRTC_PROBE=$((Resolve-Path (Join-Path $env:GITHUB_WORKSPACE 'windows-desktop-ci/webrtc_probe.py')).Path)" >> $env:GITHUB_ENV
           "ROUGE_ROOT=$root" >> $env:GITHUB_ENV
           "ROUGE_GUARD_EXE=$gdir\guard-probe.exe" >> $env:GITHUB_ENV
       - name: Test live desktop VPN, DNS, IPv6, crash and reconnect
