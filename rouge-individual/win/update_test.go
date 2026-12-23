@@ -94,3 +94,15 @@ func TestUpdateProxyAndNoRedirect(t *testing.T) {
 		t.Fatal("redirect")
 	}
 }
+
+func TestIndependentReleaseChannel(t *testing.T) {
+ old := releaseChannel
+ defer func(){ releaseChannel=old }()
+ releaseChannel=strings.Repeat("a",64)
+ a,e:=releaseURL([]byte(sample))
+ if e!=nil {t.Fatal(e)}
+ b,e:=releaseURL([]byte(strings.ReplaceAll(sample,"00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002")))
+ if e!=nil || a!=b || !strings.Contains(a,releaseChannel) {t.Fatal(a,b,e)}
+ releaseChannel="invalid"
+ if _,e=releaseURL([]byte(sample)); e==nil {t.Fatal("invalid channel accepted")}
+}
