@@ -1,5 +1,5 @@
 """Offline APK personalization; signer credentials never enter the web process."""
-import argparse, json, os, re, subprocess, tempfile, uuid, zipfile
+import argparse, json, os, re, subprocess, tempfile, uuid, zipfile, grp
 from pathlib import Path
 from registry import connect
 from activation import schema
@@ -36,6 +36,7 @@ def publish(template,output,key,keystore,alias):
         with zipfile.ZipFile(signed) as z:
             proxies=[o for o in json.loads(z.read(ASSET))['outbounds'] if o['protocol']=='vless']
             if len(proxies)!=1 or proxies[0]['settings']['vnext'][0]['users'][0]['id']!=key: raise ValueError('Wrong credential')
+        os.chown(signed,-1,grp.getgrnam('www-data').gr_gid)
         os.chmod(signed,0o640); os.replace(signed,output)
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--db',required=True); p.add_argument('--user',type=int,required=True); p.add_argument('--template',required=True); p.add_argument('--directory',required=True); p.add_argument('--keystore',required=True); p.add_argument('--alias',required=True); a=p.parse_args()
