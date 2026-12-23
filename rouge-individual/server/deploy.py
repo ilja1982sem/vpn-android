@@ -18,10 +18,10 @@ def atomic(path, data, st):
 def apply(db, path, tag, validate, restart):
     schema(db); db.commit()
     db.execute('BEGIN IMMEDIATE')
-    old=path.read_bytes(); st=path.stat(); rows=list(db.execute('SELECT * FROM users ORDER BY id'))
-    new=json.dumps(candidate(json.loads(old),rows,tag),indent=2).encode()+b'\n'
     changed=False
     try:
+        old=path.read_bytes(); st=path.stat(); rows=list(db.execute('SELECT * FROM users ORDER BY id'))
+        new=json.dumps(candidate(json.loads(old),rows,tag),indent=2).encode()+b'\n'
         with tempfile.TemporaryDirectory() as d:
             test=Path(d)/'config.json'; test.write_bytes(new); validate(test)
         if json.loads(old)!=json.loads(new):
