@@ -1,0 +1,45 @@
+"""Offline APK personalization; signer credentials never enter the web process."""
+import argparse, json, os, re, subprocess, tempfile, uuid, zipfile
+from pathlib import Path
+from registry import connect
+from activation import schema
+ASSET='assets/managed-profile.json'
+def rewrite(source,target,key):
+    key=str(uuid.UUID(key))
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(target,'w') as dst:
+        names=src.namelist()
+        if len(names)!=len(set(names)) or names.count(ASSET)!=1: raise ValueError('Invalid template')
+        profile=json.loads(src.read(ASSET))
+        out=profile['outbounds']; v=[o for o in out if o['protocol']=='vless']
+        if len(v)!=1: raise ValueError('Expected one VLESS outbound')
+        servers=v[0]['settings']['vnext']
+        if len(servers)!=1 or len(servers[0]['users'])!=1: raise ValueError('Ambiguous credential')
+        servers[0]['users'][0]['id']=key
+        for item in src.infolist():
+            if re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',item.filename,re.I): continue
+            dst.writestr(item,json.dumps(profile,separators=(',',':')).encode() if item.filename==ASSET else src.read(item))
+def cert(apk):
+    output=subprocess.check_output(['apksigner','verify','--print-certs',str(apk)],text=True)
+    matches=re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)',output)
+    if len(matches)!=1: raise ValueError('Expected one verified signer')
+    return matches[0].lower()
+def publish(template,output,key,keystore,alias):
+    output=Path(output); output.parent.mkdir(parents=True,exist_ok=True)
+    expected=cert(template)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        raw=Path(tmp)/'raw.apk'; aligned=Path(tmp)/'aligned.apk'; signed=Path(tmp)/'signed.apk'
+        rewrite(template,raw,key)
+        subprocess.run(['zipalign','-P','16','-f','4',str(raw),str(aligned)],check=True)
+        subprocess.run(['apksigner','sign','--ks',str(keystore),'--ks-key-alias',alias,'--ks-pass','env:ROUGE_KS_PASS','--key-pass','env:ROUGE_KEY_PASS','--out',str(signed),str(aligned)],check=True)
+        if cert(signed)!=expected: raise ValueError('Signing certificate changed')
+        subprocess.run(['zipalign','-c','-P','16','4',str(signed)],check=True)
+        with zipfile.ZipFile(signed) as z:
+            if json.loads(z.read(ASSET))['outbounds'][0]['settings']['vnext'][0]['users'][0]['id']!=key: raise ValueError('Wrong credential')
+        os.chmod(signed,0o640); os.replace(signed,output)
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--db',required=True); p.add_argument('--user',type=int,required=True); p.add_argument('--template',required=True); p.add_argument('--directory',required=True); p.add_argument('--keystore',required=True); p.add_argument('--alias',required=True); a=p.parse_args()
+    with connect(a.db) as db:
+        schema(db); row=db.execute('SELECT u.* FROM users u JOIN deployed d ON d.user_id=u.id AND d.vpn_uuid=u.vpn_uuid WHERE u.id=? AND u.revoked IS NULL',(a.user,)).fetchone()
+        if not row: raise SystemExit('User not confirmed deployed')
+        publish(a.template,Path(a.directory)/f'android-{a.user}.apk',row['vpn_uuid'],a.keystore,a.alias)
+if __name__=='__main__': main()
