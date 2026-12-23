@@ -42,9 +42,9 @@ object ManagedBootstrap {
                     out.toByteArray()
                 }
                 require(bytes.size <= 524288)
-                val normalized = ManagedProfilePolicy.normalize(bytes.toString(Charsets.UTF_8))
-                // Stage an update, retaining the previous raw profile for recovery.
+                // Retain the installed identity even if a common refresh template contains another UUID.
                 val old = MmkvManager.decodeServerRaw(guid) ?: return
+                val normalized = ManagedProfilePolicy.preserveIdentity(old, bytes.toString(Charsets.UTF_8))
                 if (old != normalized) {
                     MmkvManager.encodeSettings("managed_previous_profile", old)
                     MmkvManager.encodeServerRaw(guid, normalized)

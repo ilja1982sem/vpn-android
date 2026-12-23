@@ -14,6 +14,25 @@ object ManagedProfilePolicy {
     const val DIRECT_JSON = """{"protocol":"freedom","tag":"direct","settings":{"domainStrategy":"UseIPv4"}}"""
     const val DNS_OUT_JSON = """{"protocol":"dns","tag":"dns-out","settings":{}}"""
 
+    private fun managedUser(config: JsonObject): JsonObject {
+        val proxy = config.getAsJsonArray("outbounds").map { it.asJsonObject }.single {
+            it.get("protocol")?.asString == "vless"
+        }
+        val server = proxy.getAsJsonObject("settings").getAsJsonArray("vnext").single().asJsonObject
+        return server.getAsJsonArray("users").single().asJsonObject
+    }
+
+    /** Configuration refresh may change transport, never the installed identity. */
+    fun preserveIdentity(previous: String, incoming: String): String {
+        val old = JsonParser.parseString(normalize(previous)).asJsonObject
+        val next = JsonParser.parseString(normalize(incoming)).asJsonObject
+        val id = managedUser(old).get("id").asString
+        require(java.util.UUID.fromString(id).toString().equals(id, ignoreCase = true))
+        require(id != "00000000-0000-0000-0000-000000000000")
+        managedUser(next).addProperty("id", id)
+        return next.toString()
+    }
+
     fun normalize(input: String): String {
         val root = JsonParser.parseString(input)
         val profile = if (root.isJsonArray && root.asJsonArray.size() == 1) root.asJsonArray[0] else root
