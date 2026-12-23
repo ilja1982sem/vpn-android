@@ -4,6 +4,7 @@ from pathlib import Path
 from registry import connect
 from activation import schema
 from xray_sync import candidate
+from stats import collect
 
 def atomic(path, data, st):
     fd, name = tempfile.mkstemp(dir=path.parent)
@@ -42,5 +43,10 @@ def main():
         subprocess.run(['systemctl','restart','xray'],check=True,timeout=30); subprocess.run(['systemctl','is-active','--quiet','xray'],check=True,timeout=10)
     with open(a.db+'.deploy.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        with connect(a.db) as db: apply(db,Path(a.config),a.tag,validate,restart)
+        with connect(a.db) as db:
+            # Flush observed counters before a planned restart when the API is configured.
+            current=json.loads(Path(a.config).read_text())
+            if any(i.get('tag')=='rouge-stats-in' for i in current.get('inbounds',[])):
+                collect(argparse.Namespace(db=a.db,xray=a.xray,endpoint='127.0.0.1:10085'))
+            apply(db,Path(a.config),a.tag,validate,restart)
 if __name__=='__main__': main()
