@@ -23,6 +23,8 @@ const versionCode = 308
 const maxInstaller = 80 << 20
 const manifestLimit = 16 << 10
 
+// Release channel is provisioned independently of VPN credentials at build time.
+var releaseChannel = ""
 var updateKey = "1db14b42fdae231658eb088920e4aac4088fe1d8b296dd9c170587cb21b3b7e5"
 var releaseName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$`)
 var releaseHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -76,8 +78,13 @@ func releaseURL(raw []byte) (string, error) {
 	}
 	n := object(array(object(object(array(r["outbounds"])[0])["settings"])["vnext"])[0])
 	id := str(object(array(n["users"])[0])["id"])
-	h := sha256.Sum256([]byte("rouge-release-v1:" + id))
-	return fmt.Sprintf("https://%s:8443/rouge/%x/windows/", host, h), nil
+	channel := releaseChannel
+	if channel == "" {
+		h := sha256.Sum256([]byte("rouge-release-v1:" + id))
+		channel = hex.EncodeToString(h[:])
+	}
+	if !releaseHash.MatchString(channel) { return "", errors.New("invalid release channel") }
+	return fmt.Sprintf("https://%s:8443/rouge/%s/windows/", host, channel), nil
 }
 func updateClient(useProxy bool) *http.Client {
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
