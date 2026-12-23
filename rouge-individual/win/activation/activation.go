@@ -70,9 +70,9 @@ func Save(dir, id string) error {
 		return e
 	}
 	_, e = f.WriteString(id)
+	if e == nil { e = f.Sync() }
 	ce := f.Close()
-	if e != nil {
-		return e
-	}
-	return ce
+	if e == nil { e = ce }
+	if e != nil { _ = os.Remove(filepath.Join(dir, "identity.uuid")) }
+	return e
 }
