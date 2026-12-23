@@ -1,0 +1,18 @@
+[Unit]
+Description=Rouge VPN traffic accounting
+After=xray.service
+ConditionPathExists=/var/lib/rouge-registry/users.sqlite3
+
+[Service]
+Type=oneshot
+User=rouge-registry
+Group=rouge-registry
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/rouge-registry/stats.py --db /var/lib/rouge-registry/users.sqlite3
+StandardOutput=null
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/rouge-registry
+TimeoutStartSec=45

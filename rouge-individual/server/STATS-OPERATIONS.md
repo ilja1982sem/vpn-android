@@ -1,0 +1,2 @@
+# Staging traffic accounting
+Provision rouge-registry account and private database directory; install code under /opt/rouge-registry. Pre-create the shared deploy lock owned by rouge-registry mode 0600. Never remove the lock during operation. Verify both units with systemd-analyze verify and run the collector as the service account before enabling the timer. Observed totals may miss traffic between sampling and restart; no online status inferred. No runtime tests or deployment yet.

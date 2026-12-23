@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample Rouge VPN counters every minute
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

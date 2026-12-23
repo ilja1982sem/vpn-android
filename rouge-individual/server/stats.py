@@ -1,5 +1,5 @@
 """Read Xray StatsService without resetting counters; values are since core start."""
-import argparse,json,subprocess,re
+import argparse,json,subprocess,re,fcntl
 from registry import connect
 PAT=re.compile(r'user>>>rouge-rv-(\d+)>>>traffic>>>(uplink|downlink)\Z')
 def summarize(db, payload):
@@ -28,6 +28,8 @@ def accumulate(db, payload, generation):
         for (uid,direction),value in samples.items():
             if not db.execute('SELECT 1 FROM users WHERE id=?',(uid,)).fetchone(): continue
             row=db.execute('SELECT generation,last_value,total FROM traffic_totals WHERE user_id=? AND direction=?',(uid,direction)).fetchone()
+            if row and row['generation']==generation and value<row['last_value']:
+                raise ValueError('counter decreased within core generation')
             delta=value if row is None or row['generation']!=generation or value<row['last_value'] else value-row['last_value']
             total=(row['total'] if row else 0)+delta
             db.execute('INSERT OR REPLACE INTO traffic_totals VALUES(?,?,?,?,?)',(uid,direction,generation,value,total))
@@ -42,8 +44,13 @@ def generation():
 def main():
     p=argparse.ArgumentParser();p.add_argument('--db',required=True);p.add_argument('--xray',default='/usr/local/bin/xray');p.add_argument('--endpoint',default='127.0.0.1:10085');a=p.parse_args()
     if not re.fullmatch(r'127\.0\.0\.1:[0-9]{1,5}',a.endpoint): raise SystemExit('Loopback only')
+    with open(a.db+'.deploy.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        collect(a)
+
+def collect(a):
     before=generation()
-    if not before: raise SystemExit('Xray generation unavailable')
+    if not before or before=='0'*32: raise SystemExit('Xray generation unavailable')
     raw=subprocess.check_output([a.xray,'api','statsquery','--server='+a.endpoint,'-pattern','user>>>rouge-rv-'],timeout=10)
     if generation()!=before: raise SystemExit('Xray restarted during sampling')
     with connect(a.db) as db: print(json.dumps(accumulate(db,json.loads(raw),before),ensure_ascii=False,indent=2))
