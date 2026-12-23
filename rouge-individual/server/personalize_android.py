@@ -34,7 +34,8 @@ def publish(template,output,key,keystore,alias):
         if cert(signed)!=expected: raise ValueError('Signing certificate changed')
         subprocess.run(['zipalign','-c','-P','16','4',str(signed)],check=True)
         with zipfile.ZipFile(signed) as z:
-            if json.loads(z.read(ASSET))['outbounds'][0]['settings']['vnext'][0]['users'][0]['id']!=key: raise ValueError('Wrong credential')
+            proxies=[o for o in json.loads(z.read(ASSET))['outbounds'] if o['protocol']=='vless']
+            if len(proxies)!=1 or proxies[0]['settings']['vnext'][0]['users'][0]['id']!=key: raise ValueError('Wrong credential')
         os.chmod(signed,0o640); os.replace(signed,output)
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--db',required=True); p.add_argument('--user',type=int,required=True); p.add_argument('--template',required=True); p.add_argument('--directory',required=True); p.add_argument('--keystore',required=True); p.add_argument('--alias',required=True); a=p.parse_args()
