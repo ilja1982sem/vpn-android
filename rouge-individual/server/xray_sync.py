@@ -3,6 +3,10 @@ import argparse, copy, json, os, uuid
 from pathlib import Path
 from registry import connect
 PREFIX='rouge-rv-'
+def identity(value):
+    # Xray also accepts custom user strings; preserve those without rewriting.
+    try: return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError): return value
 def candidate(config, rows, tag):
     out=copy.deepcopy(config)
     matches=[i for i in out['inbounds'] if i.get('tag')==tag and i.get('protocol')=='vless']
@@ -19,7 +23,7 @@ def candidate(config, rows, tag):
         elif email.startswith(PREFIX): raise ValueError('Unknown managed client; refusing removal')
         else: retained.append(c)
     if not retained: raise ValueError('No legacy clients remain')
-    ids={c['id'] for c in retained}
+    ids={identity(c['id']) for c in retained}
     for r in rows:
         key=str(uuid.UUID(r['vpn_uuid']))
         if key in ids: raise ValueError('Duplicate UUID')

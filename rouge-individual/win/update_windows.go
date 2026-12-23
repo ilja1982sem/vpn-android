@@ -13,6 +13,12 @@ import (
 )
 
 func startUpdateCheck(manual bool) {
+	if updateBase == "" {
+		if manual {
+			box(hwnd, "Используйте персональную ссылку для обновления.")
+		}
+		return
+	}
 	if busy || updateChecking || locked && !connected {
 		return
 	}
@@ -40,7 +46,7 @@ func startUpdateCheck(manual bool) {
 	}()
 }
 func runUpdate() {
-	if busy || release == nil || locked && !connected {
+	if updateBase == "" || busy || release == nil || locked && !connected {
 		return
 	}
 	m := *release

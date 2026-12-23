@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.google.gson.JsonParser
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
@@ -66,6 +68,8 @@ object RougeUpdater {
 
     @Suppress("DEPRECATION")
     fun check(context: Context): Release? {
+        // A shared-channel APK does not contain this recipient's identity.
+        if (ManagedBootstrap.isIndividual(context)) return null
         val conn = connect(manifestUrl(context))
         try {
             if (conn.responseCode == 404) return null
@@ -88,6 +92,7 @@ object RougeUpdater {
 
     @Suppress("DEPRECATION")
     fun download(context: Context, release: Release, progress: (Int) -> Unit): File {
+        require(!ManagedBootstrap.isIndividual(context)) { "Use your personal download link" }
         val url = URL(manifestUrl(context), "Rouge-VPN-" + release.code + "-arm64.apk")
         val dir = File(context.cacheDir, "rouge-updates").apply { mkdirs() }
         val tmp = File(dir, "pending.apk")
@@ -137,7 +142,8 @@ object RougeUpdater {
         )
     }
 
-    fun install(context: Context, file: File) {
+    suspend fun install(context: Context, file: File) {
+        require(withContext(Dispatchers.IO) { !ManagedBootstrap.isIndividual(context) })
         require(canInstall(context))
         val uri = FileProvider.getUriForFile(context, context.packageName + ".cache", file)
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")

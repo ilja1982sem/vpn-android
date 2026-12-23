@@ -13,4 +13,22 @@ class Sync(unittest.TestCase):
  def test_wrong_tag(self): self.assertRaises(ValueError,candidate,self.cfg,self.rows,'other')
  def test_unknown_owner(self):
     self.cfg['inbounds'][0]['settings']['clients'].append({'id':str(uuid.uuid4()),'email':'rouge-rv-99'});self.assertRaises(ValueError,candidate,self.cfg,self.rows,'vpn')
+ def test_multiple_legacy_clients_survive_personal_activation_and_revocation(self):
+    clients=self.cfg['inbounds'][0]['settings']['clients']
+    clients.extend([{'id':str(uuid.uuid4()),'flow':'xtls-rprx-vision','level':2},
+                    {'id':'old-custom-id','email':'shared'}])
+    legacy=copy.deepcopy(clients)
+    other={'tag':'other','protocol':'vless','settings':{'clients':[{'id':str(uuid.uuid4())}]}}
+    self.cfg['inbounds'].append(other)
+    a=candidate(self.cfg,self.rows,'vpn')
+    self.assertEqual(a['inbounds'][0]['settings']['clients'][:len(legacy)],legacy)
+    for row in self.rows: row['revoked']='now'
+    b=candidate(a,self.rows,'vpn')
+    self.assertEqual(b['inbounds'][0]['settings']['clients'],legacy)
+    self.assertEqual(b['inbounds'][1],other)
+    self.assertEqual(self.cfg['inbounds'][0]['settings']['clients'],legacy)
+ def test_case_insensitive_uuid_collision(self):
+    self.legacy['id']='ABCDEF12-3456-4789-ABCD-EF1234567890'
+    self.rows[0]['vpn_uuid']=self.legacy['id'].lower()
+    self.assertRaises(ValueError,candidate,self.cfg,self.rows,'vpn')
 if __name__=='__main__': unittest.main()

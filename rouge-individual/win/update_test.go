@@ -83,6 +83,9 @@ func TestInstallerHashAndLength(t *testing.T) {
 	}
 }
 func TestReleaseURL(t *testing.T) {
+	old := releaseChannel
+	defer func() { releaseChannel = old }()
+	releaseChannel = strings.Repeat("a", 64)
 	u, e := releaseURL([]byte(sample))
 	if e != nil || !strings.HasPrefix(u, "https://192.0.2.1:8443/rouge/") || !strings.HasSuffix(u, "/windows/") {
 		t.Fatal("bad URL", e)
@@ -101,8 +104,27 @@ func TestIndependentReleaseChannel(t *testing.T) {
  releaseChannel=strings.Repeat("a",64)
  a,e:=releaseURL([]byte(sample))
  if e!=nil {t.Fatal(e)}
- b,e:=releaseURL([]byte(strings.ReplaceAll(sample,"00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002")))
+ b,e:=releaseURL([]byte(strings.ReplaceAll(sample,"11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222")))
  if e!=nil || a!=b || !strings.Contains(a,releaseChannel) {t.Fatal(a,b,e)}
  releaseChannel="invalid"
  if _,e=releaseURL([]byte(sample)); e==nil {t.Fatal("invalid channel accepted")}
+}
+
+func TestNoImplicitReleaseChannel(t *testing.T) {
+	old := releaseChannel
+	defer func() { releaseChannel = old }()
+	releaseChannel = ""
+	if u, e := releaseURL([]byte(sample)); e != nil || u != "" {
+		t.Fatal("implicit legacy update channel", e)
+	}
+}
+
+func TestRejectLegacyManifest(t *testing.T) {
+	m, pub, priv := signedFixture(t)
+	message := strings.Replace(string(m.message()), "RougeVPN-Individual-Windows-v1", "RougeVPN-Windows-v1", 1)
+	m.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(message)))
+	b, _ := json.Marshal(m)
+	if _, e := parseRelease(b, pub, 300); e == nil {
+		t.Fatal("legacy release accepted as personal")
+	}
 }

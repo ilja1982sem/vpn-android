@@ -203,6 +203,10 @@ func main() {
 		return
 	}
 	if arg == "--update" {
+		if _, err := activation.Require(dir); err != nil {
+			msg("Обновление предназначено только для активированной персональной установки.", 0x10)
+			return
+		}
 		if _, err := os.Stat(filepath.Join(dir, "RougeVPN.exe")); err != nil {
 			msg("Обновление требует существующей установки.", 0x10)
 			return
@@ -238,7 +242,7 @@ func main() {
 	}
 	token := activation.Token(exe)
 	if token == "" {
-		if _, err := os.Stat(filepath.Join(dir, "RougeVPN.exe")); err != nil {
+		if _, err := activation.Require(dir); err != nil {
 			msg("Скачайте установщик по персональной ссылке и не меняйте имя файла.", 0x10)
 			return
 		}

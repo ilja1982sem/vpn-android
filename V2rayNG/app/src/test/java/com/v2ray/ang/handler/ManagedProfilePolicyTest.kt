@@ -34,4 +34,51 @@ class ManagedProfilePolicyTest {
             ManagedProfilePolicy.normalize(source.replace("allowInsecure\":false", "allowInsecure\":true"))
         }
     }
+
+    private fun profile(id: String) = source.replace(
+        """"settings":{}""",
+        """"settings":{"vnext":[{"users":[{"id":"$id"}]}]}"""
+    )
+    private val shared = "11111111-1111-4111-8111-111111111111"
+    private val personal = "22222222-2222-4222-8222-222222222222"
+
+    @Test
+    fun legacyCacheKeepsItsIdentity() {
+        assertEquals(shared, ManagedProfilePolicy.identity(ManagedProfilePolicy.installedProfile(profile(shared), null)))
+        assertEquals(personal, ManagedProfilePolicy.identity(ManagedProfilePolicy.installedProfile(profile(personal), null)))
+    }
+
+    @Test
+    fun personalPackageReplacesSharedCacheAndHandlesFreshInstall() {
+        for (cached in listOf(profile(shared), null, "broken")) {
+            assertEquals(personal, ManagedProfilePolicy.identity(
+                ManagedProfilePolicy.installedProfile(cached, profile(personal))
+            ))
+        }
+    }
+
+    @Test
+    fun matchingPersonalCacheKeepsRefreshedTransport() {
+        val cached = profile(personal).replace("example.invalid", "new.example.invalid")
+        assertEquals(ManagedProfilePolicy.normalize(cached),
+            ManagedProfilePolicy.installedProfile(cached, profile(personal)))
+    }
+
+    @Test
+    fun configurationRefreshCannotChangeIdentity() {
+        assertEquals(shared, ManagedProfilePolicy.identity(
+            ManagedProfilePolicy.preserveIdentity(profile(shared), profile(personal))))
+        assertEquals(personal, ManagedProfilePolicy.identity(
+            ManagedProfilePolicy.preserveIdentity(profile(personal), profile(shared))))
+    }
+
+    @Test
+    fun invalidPersonalPackageFailsClosed() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ManagedProfilePolicy.installedProfile(profile(shared), profile("00000000-0000-0000-0000-000000000000"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ManagedProfilePolicy.installedProfile(profile(shared), profile("invalid"))
+        }
+    }
 }

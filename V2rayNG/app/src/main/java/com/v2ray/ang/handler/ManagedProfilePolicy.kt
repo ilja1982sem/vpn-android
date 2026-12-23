@@ -22,6 +22,24 @@ object ManagedProfilePolicy {
         return server.getAsJsonArray("users").single().asJsonObject
     }
 
+    /** Return the canonical UUID of a valid managed profile, without exposing it in errors. */
+    fun identity(input: String): String {
+        val id = managedUser(JsonParser.parseString(normalize(input)).asJsonObject).get("id").asString
+        val parsed = java.util.UUID.fromString(id).toString()
+        require(parsed.equals(id, ignoreCase = true) && parsed != "00000000-0000-0000-0000-000000000000")
+        return parsed
+    }
+
+    /** Only an explicitly personalized package may replace an existing identity. */
+    fun installedProfile(cached: String?, individual: String?): String {
+        if (individual == null) return normalize(requireNotNull(cached))
+        val packaged = normalize(individual)
+        val id = identity(packaged)
+        return if (cached != null && runCatching { identity(cached) }.getOrNull() == id) {
+            normalize(cached)
+        } else packaged
+    }
+
     /** Configuration refresh may change transport, never the installed identity. */
     fun preserveIdentity(previous: String, incoming: String): String {
         val old = JsonParser.parseString(normalize(previous)).asJsonObject

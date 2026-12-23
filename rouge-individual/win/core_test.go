@@ -91,3 +91,20 @@ func TestTransportModesOnlyChangeMode(t *testing.T) {
 		}
 	}
 }
+
+func TestActivatedProfileNeverFallsBack(t *testing.T) {
+	for _, id := range []string{"", "invalid", "00000000-0000-0000-0000-000000000000"} {
+		if _, e := activatedProfile([]byte(sample), id); e == nil {
+			t.Fatal("missing or invalid identity accepted")
+		}
+	}
+	id := "22222222-2222-4222-8222-222222222222"
+	raw, e := activatedProfile([]byte(sample), id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, _, e := config(raw)
+	if e != nil || !strings.Contains(string(b), id) || strings.Contains(string(b), "11111111-1111-4111-8111-111111111111") {
+		t.Fatal("runtime profile did not exclusively use the personal UUID", e)
+	}
+}

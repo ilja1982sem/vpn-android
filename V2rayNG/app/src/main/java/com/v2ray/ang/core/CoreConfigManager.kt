@@ -5,6 +5,7 @@ import android.text.TextUtils
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.R
 import com.v2ray.ang.dto.ConfigResult
 import com.v2ray.ang.dto.CoreConfigContext
 import com.v2ray.ang.dto.V2rayConfig
@@ -14,6 +15,7 @@ import com.v2ray.ang.enums.BalancerStrategyType
 import com.v2ray.ang.enums.CoreResolvedType
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isNotNullEmpty
+import com.v2ray.ang.handler.ManagedBootstrap
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.HttpUtil
@@ -21,6 +23,8 @@ import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 object CoreConfigManager {
     private var initConfigCache: String? = null
@@ -41,6 +45,9 @@ object CoreConfigManager {
                 )
             if (configContext.isCustom) {
                 return buildV2rayCustomConfig(configContext)
+            }
+            if (runBlocking(Dispatchers.IO) { ManagedBootstrap.isIndividual(context) }) {
+                return ConfigResult(status = false, guid = guid, errorMessage = context.getString(R.string.toast_config_file_invalid))
             }
             return toConfigResult(configContext, buildUnifiedConfig(configContext))
         } catch (e: Exception) {
@@ -69,6 +76,9 @@ object CoreConfigManager {
             if (configContext.isCustom) {
                 return buildV2rayCustomConfig(configContext)
             }
+            if (runBlocking(Dispatchers.IO) { ManagedBootstrap.isIndividual(context) }) {
+                return ConfigResult(status = false, guid = guid, errorMessage = context.getString(R.string.toast_config_file_invalid))
+            }
             val v2rayConfig = buildUnifiedConfig(configContext)
             postProcessForSpeedtest(v2rayConfig)
 
@@ -94,6 +104,11 @@ object CoreConfigManager {
                 guid = configContext.guid,
                 errorMessage = "Failed to build config context, config is empty"
             )
+        // The core configuration API is synchronous; keep the additional APK read
+        // and identity validation on IO, without starting an independent operation.
+        if (!runBlocking(Dispatchers.IO) { ManagedBootstrap.permitsProfile(context, raw) }) {
+            return ConfigResult(status = false, guid = configContext.guid, errorMessage = context.getString(R.string.toast_config_file_invalid))
+        }
         val result = ConfigResult(true, configContext.guid, raw)
 
         val json = JsonUtil.parseString(raw)?.takeIf { it.isJsonObject }?.asJsonObject ?: return result

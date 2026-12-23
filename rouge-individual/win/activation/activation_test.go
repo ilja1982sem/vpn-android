@@ -36,3 +36,20 @@ func TestFetch(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestRequirePersonalIdentity(t *testing.T) {
+	d := t.TempDir()
+	if _, e := Require(d); e == nil {
+		t.Fatal("missing identity accepted")
+	}
+	if e := Save(d, "00000000-0000-0000-0000-000000000000"); e == nil {
+		t.Fatal("zero UUID accepted")
+	}
+	id := "12345678-1234-4234-8234-123456789abc"
+	if e := Save(d, id); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := Require(d); e != nil || got != id {
+		t.Fatal("personal activation not loaded", e)
+	}
+}

@@ -4,11 +4,15 @@ from pathlib import Path
 from registry import connect
 from activation import schema
 ASSET='assets/managed-profile.json'
+MARKER='assets/rouge-individual-v1.txt'
+CAPABLE='assets/rouge-personal-capable-v1.txt'
 def rewrite(source,target,key):
     key=str(uuid.UUID(key))
+    if uuid.UUID(key).int==0: raise ValueError('Invalid personal UUID')
     with zipfile.ZipFile(source) as src, zipfile.ZipFile(target,'w') as dst:
         names=src.namelist()
-        if len(names)!=len(set(names)) or names.count(ASSET)!=1: raise ValueError('Invalid template')
+        if len(names)!=len(set(names)) or names.count(ASSET)!=1 or MARKER in names: raise ValueError('Invalid template')
+        if CAPABLE not in names or src.read(CAPABLE)!=b'1\n': raise ValueError('Template lacks personal profile support')
         profile=json.loads(src.read(ASSET))
         out=profile['outbounds']; v=[o for o in out if o['protocol']=='vless']
         if len(v)!=1: raise ValueError('Expected one VLESS outbound')
@@ -18,12 +22,14 @@ def rewrite(source,target,key):
         for item in src.infolist():
             if re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',item.filename,re.I): continue
             dst.writestr(item,json.dumps(profile,separators=(',',':')).encode() if item.filename==ASSET else src.read(item))
+        dst.writestr(MARKER,b'1\n')
 def cert(apk):
     output=subprocess.check_output(['apksigner','verify','--print-certs',str(apk)],text=True)
     matches=re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)',output)
     if len(matches)!=1: raise ValueError('Expected one verified signer')
     return matches[0].lower()
 def publish(template,output,key,keystore,alias):
+    key=str(uuid.UUID(key))
     output=Path(output); output.parent.mkdir(parents=True,exist_ok=True)
     expected=cert(template)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -34,6 +40,7 @@ def publish(template,output,key,keystore,alias):
         if cert(signed)!=expected: raise ValueError('Signing certificate changed')
         subprocess.run(['zipalign','-c','-P','16','4',str(signed)],check=True)
         with zipfile.ZipFile(signed) as z:
+            if z.read(MARKER)!=b'1\n': raise ValueError('Invalid personal marker')
             proxies=[o for o in json.loads(z.read(ASSET))['outbounds'] if o['protocol']=='vless']
             if len(proxies)!=1 or proxies[0]['settings']['vnext'][0]['users'][0]['id']!=key: raise ValueError('Wrong credential')
         os.chown(signed,-1,grp.getgrnam('www-data').gr_gid)

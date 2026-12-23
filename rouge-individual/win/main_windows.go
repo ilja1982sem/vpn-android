@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -659,11 +658,6 @@ func main() {
 		return
 	}
 	defer call(k, "CloseHandle", jobHandle)
-	configBytes, expected, e = config(profile)
-	if e != nil {
-		box(0, e.Error())
-		return
-	}
 	root, e := os.UserConfigDir()
 	if e != nil {
 		box(0, e.Error())
@@ -681,27 +675,20 @@ func main() {
 		box(0, e.Error())
 		return
 	}
-	id, e := activation.Load(installRoot)
+	id, e := activation.Require(installRoot)
 	if e != nil {
-		box(0, "Ошибка персонального ключа: "+e.Error())
+		box(0, "Требуется персональная активация. Скачайте установщик по своей ссылке.")
 		return
 	}
-	if id != "" {
-		var r obj
-		if json.Unmarshal(profile, &r) != nil {
-			return
-		}
-		n := object(array(object(object(array(r["outbounds"])[0])["settings"])["vnext"])[0])
-		object(array(n["users"])[0])["id"] = id
-		profile, e = json.Marshal(r)
-		if e != nil {
-			return
-		}
-		configBytes, expected, e = config(profile)
-		if e != nil {
-			box(0, e.Error())
-			return
-		}
+	profile, e = activatedProfile(profile, id)
+	if e != nil {
+		box(0, e.Error())
+		return
+	}
+	configBytes, expected, e = config(profile)
+	if e != nil {
+		box(0, e.Error())
+		return
 	}
 	locked, e = guardPresent()
 	if e != nil {

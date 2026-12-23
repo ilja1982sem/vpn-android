@@ -7,15 +7,39 @@ import javax.net.ssl.HttpsURLConnection
 import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.util.LogUtil
 import com.google.gson.JsonObject
 import com.google.gson.JsonArray
 
 /** A single managed profile. The deployment asset is supplied outside Git. */
 object ManagedBootstrap {
     private const val ASSET = "managed-profile.json"
+    private const val INDIVIDUAL_MARKER = "rouge-individual-v1.txt"
     private const val UPDATE_ASSET = "managed-update-url.txt"
     private const val LAST_CHECK = "managed_last_check"
     private const val CHECK_INTERVAL = 6 * 60 * 60 * 1000L
+
+    fun isIndividual(context: Context): Boolean =
+        requireNotNull(context.assets.list("")).contains(INDIVIDUAL_MARKER)
+
+    private fun individualProfile(context: Context): String? {
+        if (!isIndividual(context)) return null
+        require(context.assets.open(INDIVIDUAL_MARKER).bufferedReader().use { it.readText().trim() } == "1")
+        val raw = context.assets.open(ASSET).bufferedReader().use { it.readText() }
+        ManagedProfilePolicy.identity(raw)
+        return raw
+    }
+
+    // Boot, shortcuts and other entry points must not use a stale shared cache after
+    // a personal APK replaces a legacy APK. Opening the app completes the migration.
+    fun permitsProfile(context: Context, raw: String?): Boolean = try {
+        val packaged = individualProfile(context)
+        packaged == null || (raw != null && ManagedProfilePolicy.identity(raw) == ManagedProfilePolicy.identity(packaged))
+    } catch (e: Exception) {
+        // Parser exceptions may contain credentials; log the type, not their message.
+        LogUtil.w("ManagedVPN", "PERSONAL_PROFILE_CHECK_FAILED: ${e.javaClass.simpleName}")
+        false
+    }
 
     private fun refresh(context: Context, guid: String) {
         val now = System.currentTimeMillis()
@@ -66,9 +90,10 @@ object ManagedBootstrap {
             MmkvManager.encodeSettings(AppConfig.PREF_PROXY_SHARING, false)
             MmkvManager.encodeSettings(AppConfig.PREF_APPEND_HTTP_PROXY, false)
             MmkvManager.encodeSettings(AppConfig.PREF_VPN_DNS, ManagedProfilePolicy.VPN_DNS)
+            val individual = individualProfile(context)
             // Test-only configuration, writable via ADB run-as on a debuggable APK.
             // Never accepted by a release build.
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEBUG && individual == null) {
                 val testFile = java.io.File(context.filesDir, "astro-pilot.json")
                 if (testFile.isFile) {
                     require(testFile.length() <= 524288)
@@ -122,12 +147,13 @@ object ManagedBootstrap {
             if (!existing.isNullOrBlank() && !MmkvManager.decodeServerRaw(existing).isNullOrBlank()) {
                 // Migrate cached full-tunnel profiles even when the update service is unavailable.
                 val old = MmkvManager.decodeServerRaw(existing) ?: return false
-                val normalized = ManagedProfilePolicy.normalize(old)
+                val normalized = ManagedProfilePolicy.installedProfile(old, individual)
                 if (old != normalized) MmkvManager.encodeServerRaw(existing, normalized)
+                if (individual != null && !permitsProfile(context, MmkvManager.decodeServerRaw(existing))) return false
                 refresh(context, existing)
                 return true
             }
-            val raw = context.assets.open(ASSET).bufferedReader().use { it.readText() }
+            val raw = individual ?: context.assets.open(ASSET).bufferedReader().use { it.readText() }
             val parsed = JsonParser.parseString(raw)
             val profile = if (parsed.isJsonArray && parsed.asJsonArray.size() == 1) {
                 parsed.asJsonArray[0]
@@ -140,6 +166,7 @@ object ManagedBootstrap {
             if (result.first != 1) return false
             val guid = MmkvManager.decodeServerList("").singleOrNull() ?: return false
             MmkvManager.setSelectServer(guid)
+            if (individual != null && !permitsProfile(context, MmkvManager.decodeServerRaw(guid))) return false
             MmkvManager.encodeSettings(LAST_CHECK, System.currentTimeMillis())
             Log.i("ManagedVPN", "CONFIG_BOOTSTRAP_OK")
             true

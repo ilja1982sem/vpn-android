@@ -38,7 +38,7 @@ type releaseManifest struct {
 }
 
 func (m releaseManifest) message() []byte {
-	return []byte(fmt.Sprintf("RougeVPN-Windows-v1\n%d\n%s\n%d\n%s\n", m.Code, m.Name, m.Size, m.Hash))
+	return []byte(fmt.Sprintf("RougeVPN-Individual-Windows-v1\n%d\n%s\n%d\n%s\n", m.Code, m.Name, m.Size, m.Hash))
 }
 func (m releaseManifest) filename() string { return fmt.Sprintf("Rouge-VPN-Setup-%d-x64.exe", m.Code) }
 func parseRelease(b []byte, key ed25519.PublicKey, installed int) (*releaseManifest, error) {
@@ -68,22 +68,18 @@ func parseRelease(b []byte, key ed25519.PublicKey, installed int) (*releaseManif
 	return &m, nil
 }
 func releaseURL(raw []byte) (string, error) {
-	var r obj
-	if e := json.Unmarshal(raw, &r); e != nil {
-		return "", e
+	// Never infer a legacy update channel from the embedded template UUID.
+	channel := releaseChannel
+	if channel == "" {
+		return "", nil
+	}
+	if !releaseHash.MatchString(channel) {
+		return "", errors.New("invalid release channel")
 	}
 	_, host, e := config(raw)
 	if e != nil {
 		return "", e
 	}
-	n := object(array(object(object(array(r["outbounds"])[0])["settings"])["vnext"])[0])
-	id := str(object(array(n["users"])[0])["id"])
-	channel := releaseChannel
-	if channel == "" {
-		h := sha256.Sum256([]byte("rouge-release-v1:" + id))
-		channel = hex.EncodeToString(h[:])
-	}
-	if !releaseHash.MatchString(channel) { return "", errors.New("invalid release channel") }
 	return fmt.Sprintf("https://%s:8443/rouge/%s/windows/", host, channel), nil
 }
 func updateClient(useProxy bool) *http.Client {
