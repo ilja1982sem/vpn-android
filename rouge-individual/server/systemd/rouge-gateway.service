@@ -1,0 +1,18 @@
+[Unit]
+Description=Rouge VPN private download gateway
+After=network.target xray.service
+
+[Service]
+User=rouge-registry
+Group=rouge-registry
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/rouge-registry/gateway.py --db /var/lib/rouge-registry/users.sqlite3
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/rouge-registry
+
+[Install]
+WantedBy=multi-user.target

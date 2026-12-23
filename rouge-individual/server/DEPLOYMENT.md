@@ -1,0 +1,10 @@
+# Deployment gate
+Do not run against production before native client acceptance and a staging Xray test. Back up Xray configuration, nginx configuration, SQLite database and release artifacts. Preserve existing legacy UUID and existing update URLs.
+1. Run install-services.sh as root. It installs inactive services, does not edit Xray or nginx.
+2. Provision private signed Android template, signing tools and offline signing credentials. Never give the gateway signing credentials. Build the Windows installer with the intended production profile and verify the update channel.
+3. Create a test recipient with registry.py create. Keep returned bearer token private. Run deploy.py with explicit live VLESS tag only after validating staging and authorizing the brief restart. Run administrative database operations with ownership compatible with rouge-registry; root-created database files must not block the service account.
+4. Run personalize_android.py for the deployed recipient, with private signing credentials and output directory /var/www/rouge-downloads. Grant nginx read access only to published APKs and windows.exe, never the keystore or database.
+5. Include nginx-locations.conf inside the existing HTTPS server block, check nginx -t, then reload. Enable gateway and stats timer only after verifying loopback services. Send /install/TOKEN/android or /install/TOKEN/windows on the existing HTTPS origin.
+6. Revoke with registry.py revoke ID followed by deploy.py. Until successful Xray deployment, existing tunnels may remain authorized. Verify legacy and another individual user remain connected after restart.
+Rollback: disable new services and restore nginx and Xray backups; validate configurations before reload/restart. Preserve registry and signing materials separately. Do not overwrite an active database with an old copy without reconciling issued identities.
+Outstanding acceptance: signed APK upgrade, Windows native upgrade, production update channel, live Xray stats, two-user revocation. No production deployment performed.
