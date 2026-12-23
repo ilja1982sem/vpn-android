@@ -203,6 +203,10 @@ func main() {
 		return
 	}
 	if arg == "--update" {
+		if _, err := os.Stat(filepath.Join(dir, "RougeVPN.exe")); err != nil {
+			msg("Обновление требует существующей установки.", 0x10)
+			return
+		}
 		for i := 0; i < 60 && running(); i++ {
 			time.Sleep(250 * time.Millisecond)
 		}
@@ -232,7 +236,14 @@ func main() {
 	if msg("Установить Rouge VPN 0.3.8 Pilot?\nПилотная версия для Windows 10/11 x64.", 0x24) != 6 {
 		return
 	}
-	if token := activation.Token(exe); token != "" {
+	token := activation.Token(exe)
+	if token == "" {
+		if _, err := os.Stat(filepath.Join(dir, "RougeVPN.exe")); err != nil {
+			msg("Скачайте установщик по персональной ссылке и не меняйте имя файла.", 0x10)
+			return
+		}
+	}
+	if token != "" {
 		if running() {
 			msg("Закройте Rouge VPN перед активацией.", 0x10)
 			return
