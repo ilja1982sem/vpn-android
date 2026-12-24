@@ -1,0 +1,110 @@
+name: Rouge Android device compatibility
+
+on:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths:
+      - '.github/workflows/rouge-individual-emulator.yml'
+      - 'scripts/rouge-individual-emulator.py'
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Rouge candidate build run ID (same Android sources)
+        type: string
+        default: '51616873643'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rouge-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Android API ${{ matrix.api }} device test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the already built APK has the same source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run || '51616873643' }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" > "$RUNNER_TEMP/build-run.json"
+          python - "$RUNNER_TEMP/build-run.json" <<'PY'
+          import json, pathlib, sys
+          run=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert run["conclusion"]=="success"
+          assert run["name"]=="Rouge individual candidate checks"
+          assert run["head_branch"]=="gpt/individual-vpn-20261223"
+          print(run["head_sha"])
+          PY
+          sha="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["head_sha"])' "$RUNNER_TEMP/build-run.json")"
+          git diff --exit-code "$sha" HEAD -- V2rayNG AndroidLibXrayLite hev-socks5-tunnel compile-hevtun.sh scripts/install-geo-assets.sh rouge-individual/server/personalize_android.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug-no-vpn-credentials
+          path: rouge-built-apks
+          run-id: ${{ inputs.build_run || '51616873643' }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Test-only toolchain and loopback Xray binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          test "$(find rouge-built-apks -name '*x86_64*.apk' | wc -l)" -eq 1
+          python3 -m py_compile scripts/rouge-individual-emulator.py
+          d="$RUNNER_TEMP/rouge-emulator"
+          mkdir -p "$d"
+          base=https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          curl -fsSL --retry 3 "$base" -o "$d/xray.zip"
+          curl -fsSL --retry 3 "$base.dgst" -o "$d/xray.zip.dgst"
+          python3 - "$d" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          root=pathlib.Path(sys.argv[1])
+          digest=hashlib.sha256((root/"xray.zip").read_bytes()).hexdigest()
+          assert digest in re.findall(r"(?i)\b[0-9a-f]{64}\b",(root/"xray.zip.dgst").read_text().lower())
+          with zipfile.ZipFile(root/"xray.zip") as z:
+              (root/"xray").write_bytes(z.read("xray"))
+          (root/"xray").chmod(0o700)
+          PY
+      - name: Grant disposable runner KVM access when available
+        run: |
+          if test -c /dev/kvm; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo "::warning::No /dev/kvm; emulator may be slow"
+          fi
+      - name: Install, upgrade and test signed synthetic APKs without production access
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 2048M
+          disable-linux-hw-accel: auto
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/rouge-individual-emulator.py
