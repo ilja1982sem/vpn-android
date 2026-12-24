@@ -2,16 +2,19 @@ import tempfile, unittest
 from pathlib import Path
 from registry import connect, create, now
 from gateway import authorize
-from activation import confirm
+from activation import schema
+from test_deploy import fake_deploy
 class GatewayTests(unittest.TestCase):
     def test_downloads(self):
         with tempfile.TemporaryDirectory() as d:
             db=connect(Path(d)/'db'); i,t=create(db,'Test'); j,u=create(db,'Other')
             self.assertIsNone(authorize(db,f'/install/{u}/android','GET'))
-            confirm(db,j,db.execute('SELECT vpn_uuid FROM users WHERE id=?',(j,)).fetchone()[0])
+            schema(db)
+            with db: db.execute('INSERT INTO deployed SELECT id,vpn_uuid FROM users')
+            self.assertIsNone(authorize(db,f'/install/{u}/android','GET'))
             path=f'/install/{t}/windows'
             self.assertIsNone(authorize(db,path,'GET'))
-            confirm(db,i,db.execute('SELECT vpn_uuid FROM users WHERE id=?',(i,)).fetchone()[0])
+            fake_deploy(db,Path(d)/'config.json')
             self.assertEqual(authorize(db,path,'HEAD')[0],'windows.exe')
             self.assertEqual(db.execute('select count(*) from events').fetchone()[0],0)
             self.assertEqual(authorize(db,path,'GET')[0],'windows.exe')

@@ -2,7 +2,7 @@
 import argparse, json, os, re, subprocess, tempfile, uuid, zipfile, grp
 from pathlib import Path
 from registry import connect
-from activation import schema
+from activation import schema, confirmed
 ASSET='assets/managed-profile.json'
 MARKER='assets/rouge-individual-v1.txt'
 CAPABLE='assets/rouge-personal-capable-v1.txt'
@@ -48,7 +48,7 @@ def publish(template,output,key,keystore,alias):
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--db',required=True); p.add_argument('--user',type=int,required=True); p.add_argument('--template',required=True); p.add_argument('--directory',required=True); p.add_argument('--keystore',required=True); p.add_argument('--alias',required=True); a=p.parse_args()
     with connect(a.db) as db:
-        schema(db); row=db.execute('SELECT u.* FROM users u JOIN deployed d ON d.user_id=u.id AND d.vpn_uuid=u.vpn_uuid WHERE u.id=? AND u.revoked IS NULL',(a.user,)).fetchone()
-        if not row: raise SystemExit('User not confirmed deployed')
+        schema(db); row=db.execute('SELECT * FROM users WHERE id=? AND revoked IS NULL',(a.user,)).fetchone()
+        if not row or not confirmed(db,row): raise SystemExit('User not confirmed deployed')
         publish(a.template,Path(a.directory)/f'android-{a.user}.apk',row['vpn_uuid'],a.keystore,a.alias)
 if __name__=='__main__': main()

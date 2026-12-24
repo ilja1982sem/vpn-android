@@ -38,6 +38,7 @@ class WidgetProvider : AppWidgetProvider() {
         val remoteViews = RemoteViews(context.packageName, R.layout.widget_switch)
         val intent = Intent(context, WidgetProvider::class.java)
         intent.action = AppConfig.BROADCAST_ACTION_WIDGET_CLICK
+        intent.`package` = AppConfig.ANG_PACKAGE
         val pendingIntent = PendingIntent.getBroadcast(
             context,
             R.id.layout_switch,

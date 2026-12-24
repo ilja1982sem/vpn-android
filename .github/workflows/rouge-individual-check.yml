@@ -1,36 +1,163 @@
 name: Rouge individual candidate checks
+
 on:
   workflow_dispatch:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths:
+      - 'rouge-individual/**'
+      - 'V2rayNG/**'
+      - 'AndroidLibXrayLite'
+      - 'hev-socks5-tunnel'
+      - 'compile-hevtun.sh'
+      - 'scripts/install-geo-assets.sh'
+      - '.github/workflows/rouge-individual-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rouge-individual-check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  portable:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python tests and service script syntax
+        working-directory: rouge-individual/server
+        run: |
+          python -m unittest discover -v
+          python -m compileall -q .
+          bash -n install-services.sh
+      - name: Fetch pinned Xray release for loopback testing only
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/rouge-xray-test"
+          mkdir -p "$d"
+          base=https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          curl -fsSL --retry 3 "$base" -o "$d/xray.zip"
+          curl -fsSL --retry 3 "$base.dgst" -o "$d/xray.zip.dgst"
+          python - "$d" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          digest = hashlib.sha256((root/'xray.zip').read_bytes()).hexdigest()
+          assert digest in re.findall(r'(?i)\b[0-9a-f]{64}\b', (root/'xray.zip.dgst').read_text().lower())
+          with zipfile.ZipFile(root/'xray.zip') as archive:
+              (root/'xray').write_bytes(archive.read('xray'))
+          (root/'xray').chmod(0o700)
+          PY
+      - name: Actual Xray shared and personal authorization (localhost)
+        working-directory: rouge-individual/server
+        run: |
+          ROUGE_TEST_XRAY="$RUNNER_TEMP/rouge-xray-test/xray" python -m unittest -v test_xray_local
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Server tests
-        working-directory: rouge-individual/server
-        run: |
-          python3 -m unittest discover -v
-          bash -n install-services.sh
-      - name: Windows portable tests and cross-build
+      - name: Build and test Windows using only the synthetic profile
         working-directory: rouge-individual/win
+        shell: pwsh
         run: |
-          go test ./...
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o installer/payload.exe .
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/rouge-test-setup.exe ./installer
+          $ErrorActionPreference = 'Stop'
+          $profile = Get-Content profile.json -Raw | ConvertFrom-Json
+          if ($profile.outbounds[0].settings.vnext[0].address -ne '192.0.2.1') { throw 'CI requires the non-production profile' }
+          go build -trimpath -ldflags '-s -w -H windowsgui' -o installer/payload.exe .
+          if ($LASTEXITCODE) { throw 'GUI build failed' }
+          go test -count=1 -v ./...
+          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+          go build -trimpath -ldflags '-s -w -H windowsgui' -o "$env:RUNNER_TEMP\rouge-test-setup.exe" ./installer
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+          # Do not execute or publish the installer; activation uses the real deployment endpoint.
+
   android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
         with:
           distribution: temurin
-          java-version: '17'
-      - name: Android unit tests
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: AndroidLibXrayLite/go.mod
+          cache: false
+      - name: Build exact checked-out native submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = "$(git ls-tree HEAD AndroidLibXrayLite | awk '{print $3}')"
+          test "$(git -C hev-socks5-tunnel rev-parse HEAD)" = "$(git ls-tree HEAD hev-socks5-tunnel | awk '{print $3}')"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/. V2rayNG/app/libs/
+          cd AndroidLibXrayLite
+          version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          go install "golang.org/x/mobile/cmd/gomobile@$version" "golang.org/x/mobile/cmd/gobind@$version"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          go mod download
+          gomobile bind -v -target=android -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../V2rayNG/app/libs/libv2ray.aar ./
+      - name: Bundle geo databases
+        run: bash scripts/install-geo-assets.sh
+      - name: Android unit tests, compilation and credential-free debug APKs
         working-directory: V2rayNG
-        run: bash gradlew :app:testPlaystoreDebugUnitTest
+        run: |
+          test ! -e app/src/main/assets/managed-profile.json
+          test ! -e app/src/main/assets/rouge-individual-v1.txt
+          bash gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug --no-daemon
+      - name: Verify native packaging on every supported ABI
+        working-directory: V2rayNG
+        run: |
+          python - <<'PY'
+          import pathlib, zipfile
+          required={'armeabi-v7a','arm64-v8a','x86','x86_64'}
+          seen=set()
+          for apk in pathlib.Path('app/build/outputs/apk/playstore/debug').glob('*.apk'):
+              with zipfile.ZipFile(apk) as z:
+                  paths=set(z.namelist())
+                  assert 'assets/managed-profile.json' not in paths
+                  assert 'assets/rouge-individual-v1.txt' not in paths
+                  assert 'assets/rouge-personal-capable-v1.txt' in paths
+                  for abi in required:
+                      if f'lib/{abi}/libgojni.so' in paths:
+                          assert f'lib/{abi}/libhev-socks5-tunnel.so' in paths
+                          assert f'lib/{abi}/libhevsockstun.so' in paths
+                          seen.add(abi)
+          assert seen==required, f'Missing ABI: {required-seen}'
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-no-vpn-credentials
+          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3

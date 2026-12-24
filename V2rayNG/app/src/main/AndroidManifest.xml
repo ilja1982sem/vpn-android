@@ -185,7 +185,7 @@
 
         <activity
             android:name=".ui.UrlSchemeActivity"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -279,7 +279,7 @@
 
         <receiver
             android:name=".receiver.WidgetProvider"
-            android:exported="true"
+            android:exported="false"
             android:process=":daemon">
             <meta-data
                 android:name="android.appwidget.provider"
@@ -292,7 +292,7 @@
         </receiver>
         <receiver
             android:name=".receiver.BootReceiver"
-            android:exported="true"
+            android:exported="false"
             android:label="BootReceiver">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -316,10 +316,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="tile" />
         </service>
-        <!-- =====================Tasker===================== -->
+        <!-- Unauthenticated third-party Tasker commands are not exposed in managed builds. -->
         <activity
             android:name=".ui.shortcut.TaskerActivity"
-            android:exported="true"
+            android:exported="false"
             android:icon="@drawable/rouge_launcher">
             <intent-filter>
                 <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
@@ -328,7 +328,7 @@
 
         <receiver
             android:name=".receiver.TaskerReceiver"
-            android:exported="true"
+            android:exported="false"
             android:process=":daemon"
             tools:ignore="ExportedReceiver">
             <intent-filter>

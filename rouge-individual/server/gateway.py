@@ -1,22 +1,22 @@
 """Loopback-only download gateway; nginx terminates TLS and serves files."""
 import argparse, re, os, json
-from activation import activate, schema
+from activation import activate, confirmed, schema
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from registry import connect, record, lookup
+from registry import connect, lookup, now
 ROUTE=re.compile(r'/install/([A-Za-z0-9_-]{43})/(android|windows)\Z')
 FILES={'android':('android.apk','Rouge-VPN.apk','application/vnd.android.package-archive'),'windows':('windows.exe','Rouge-VPN-Setup.exe','application/octet-stream')}
 def authorize(db,path,method):
     m=ROUTE.fullmatch(path)
     if not m or method not in ('GET','HEAD'): return None
     token,platform=m.groups()
-    user=lookup(db,token)
-    if user is None: return None
-    if platform in ("android", "windows"):
-        schema(db)
-        if not db.execute("SELECT 1 FROM deployed WHERE user_id=? AND vpn_uuid=?",(user["id"],user["vpn_uuid"])).fetchone(): return None
-    if method=='GET':
-        if not record(db,token,platform,'download_request'): return None
-    elif lookup(db,token) is None: return None
+    schema(db)
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        user=lookup(db,token)
+        if user is None or not confirmed(db,user): return None
+        if method=='GET':
+            db.execute('INSERT INTO events(user_id,platform,kind,at) VALUES(?,?,?,?)',
+                       (user['id'],platform,'download_request',now()))
     return (FILES[platform][0], f"Rouge-VPN-Setup-{token}.exe", FILES[platform][2]) if platform=="windows" else (f"android-{user['id']}.apk",FILES[platform][1],FILES[platform][2])
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass # never log bearer tokens

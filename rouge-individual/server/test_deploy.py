@@ -1,16 +1,127 @@
-import tempfile, unittest, json, uuid
+import json
+import sqlite3
+import tempfile
+import unittest
+import uuid
 from pathlib import Path
+from unittest.mock import patch
+
+from activation import activate, schema
+from deploy import apply, one_config_argument, verify_running
 from registry import connect, create, now
-from deploy import apply
+
+GEN = 'a' * 32
+
+def fake_deploy(db, path):
+    path.write_text(json.dumps({'inbounds': [
+        {'tag': 'vpn', 'protocol': 'vless', 'settings': {'clients': [{'id': str(uuid.uuid4())}]}}
+    ]}))
+    apply(db, path, 'vpn', lambda p: json.loads(p.read_text()), lambda expected: GEN)
+
 class Deploy(unittest.TestCase):
- def test_apply_and_rollback(self):
-    with tempfile.TemporaryDirectory() as d:
-        p=Path(d)/'config.json'; legacy={'id':str(uuid.uuid4())}; p.write_text(json.dumps({'inbounds':[{'tag':'vpn','protocol':'vless','settings':{'clients':[legacy]}}]})); db=connect(Path(d)/'db'); i,_=create(db,'one'); j,_=create(db,'two'); calls=[]
-        apply(db,p,'vpn',lambda p: json.loads(p.read_text()),lambda: calls.append(1)); self.assertEqual(db.execute('select count(*) from deployed').fetchone()[0],2); old=p.read_bytes()
-        with db: db.execute('update users set revoked=? where id=?',(now(),i))
-        def fail_once():
-            calls.append(1)
-            if len(calls)==2: raise RuntimeError('restart failed')
-        with self.assertRaises(RuntimeError): apply(db,p,'vpn',lambda p: None,fail_once)
-        self.assertEqual(p.read_bytes(),old); self.assertEqual(db.execute('select count(*) from deployed').fetchone()[0],2)
-        apply(db,p,'vpn',lambda p: None,lambda: None); self.assertEqual(db.execute('select user_id from deployed').fetchone()[0],j); self.assertEqual(json.loads(p.read_text())['inbounds'][0]['settings']['clients'][0],legacy)
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.path = self.root / 'config.json'
+        self.db = connect(self.root / 'db')
+        self.addCleanup(self.db.close)
+        self.i, self.token = create(self.db, 'one')
+        self.j, self.other = create(self.db, 'two')
+        self.legacy = {'id': str(uuid.uuid4()), 'level': 1}
+        self.path.write_text(json.dumps({'inbounds': [
+            {'tag': 'vpn', 'protocol': 'vless', 'settings': {'clients': [self.legacy]}}
+        ]}))
+
+    def apply(self, restart, validate=lambda p: json.loads(p.read_text())):
+        apply(self.db, self.path, 'vpn', validate, restart)
+
+    def test_apply_and_rollback(self):
+        self.apply(lambda expected: GEN)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM deployed').fetchone()[0], 2)
+        old = self.path.read_bytes()
+        with self.db:
+            self.db.execute('UPDATE users SET revoked=? WHERE id=?', (now(), self.i))
+        calls = []
+        def fail_once(expected):
+            calls.append(expected)
+            # A different DB connection sees the durable closed gate before any restart.
+            with sqlite3.connect(self.root / 'db') as check:
+                self.assertEqual(check.execute('SELECT count(*) FROM deployment_gate').fetchone()[0], 0)
+            if len(calls) == 1:
+                raise RuntimeError('restart failed')
+            return GEN
+        with self.assertRaises(RuntimeError):
+            self.apply(fail_once)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.path.read_bytes(), old)
+        self.assertIsNone(activate(self.db, self.other, 'windows'))
+        self.apply(lambda expected: GEN)
+        self.assertEqual(self.db.execute('SELECT user_id FROM deployed').fetchone()[0], self.j)
+        self.assertEqual(json.loads(self.path.read_text())['inbounds'][0]['settings']['clients'][0], self.legacy)
+        self.assertIsNotNone(activate(self.db, self.other, 'windows'))
+
+    def test_identical_config_still_requires_verified_restart(self):
+        self.apply(lambda expected: GEN)
+        calls = []
+        self.apply(lambda expected: calls.append(expected) or GEN)
+        self.assertEqual(calls, [self.path.read_bytes()])
+        with self.assertRaises(RuntimeError):
+            self.apply(lambda expected: None)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM deployment_gate').fetchone()[0], 0)
+        self.assertIsNone(activate(self.db, self.token, 'windows'))
+
+    def test_validation_failure_does_not_replace_or_invalidate_running_config(self):
+        self.apply(lambda expected: GEN)
+        old = self.path.read_bytes()
+        def bad(_):
+            raise ValueError('invalid candidate')
+        def never(_):
+            self.fail('unexpected restart')
+        with self.assertRaises(ValueError):
+            self.apply(never, bad)
+        self.assertEqual(self.path.read_bytes(), old)
+        self.assertIsNotNone(activate(self.db, self.token, 'windows'))
+
+    def test_manual_old_rows_are_not_verified(self):
+        schema(self.db)
+        with self.db:
+            self.db.execute('INSERT INTO deployed SELECT id,vpn_uuid FROM users')
+        self.assertIsNone(activate(self.db, self.token, 'windows'))
+
+    def test_single_explicit_config_path_required(self):
+        for args in (['xray', 'run', '-config', str(self.path)],
+                     ['xray', '-c', self.path.name], ['xray', 'run', '--config='+str(self.path)]):
+            self.assertEqual(one_config_argument(args, self.root), self.path.resolve())
+        for args in (['xray', 'run'], ['xray', 'run', '-confdir', str(self.root)],
+                     ['xray','run','-c',str(self.path),'-c',str(self.path)],
+                     ['xray','run','-c',str(self.path),'-confdir',str(self.root)]):
+            with self.assertRaises(RuntimeError):
+                one_config_argument(args, self.root)
+
+    def test_readiness_checks_new_generation_and_stable_config(self):
+        expected = self.path.read_bytes()
+        state = {'ActiveState':'active','SubState':'running','MainPID':'42','InvocationID':GEN}
+        with patch('deploy.service_state', return_value=state), patch('deploy.inspect_process', return_value=GEN):
+            self.assertEqual(verify_running(self.path, '/fake/xray', expected, 'b'*32), GEN)
+            with self.assertRaises(RuntimeError):
+                verify_running(self.path, '/fake/xray', expected, GEN)
+            with self.assertRaises(RuntimeError):
+                verify_running(self.path, '/fake/xray', b'{}', 'b'*32)
+        with patch('deploy.service_state', side_effect=[state, dict(state, MainPID='43')]), patch('deploy.inspect_process', return_value=GEN):
+            with self.assertRaises(RuntimeError):
+                verify_running(self.path, '/fake/xray', expected, 'b'*32)
+
+    def test_stats_api_required_for_candidate(self):
+        self.apply(lambda expected: GEN)
+        expected = self.path.read_bytes()
+        state = {'ActiveState':'active','SubState':'running','MainPID':'42','InvocationID':GEN}
+        with patch('deploy.service_state', return_value=state), patch('deploy.inspect_process', return_value=GEN), patch('deploy.subprocess.check_output', return_value=b'[]'):
+            with self.assertRaises(RuntimeError):
+                verify_running(self.path, '/fake/xray', expected, 'b'*32)
+        with patch('deploy.service_state', return_value=state), patch('deploy.inspect_process', return_value=GEN), patch('deploy.subprocess.check_output', return_value=b'{"stat":[]}') as probe:
+            self.assertEqual(verify_running(self.path, '/fake/xray', expected, 'b'*32), GEN)
+            self.assertIn('--server=127.0.0.1:10085', probe.call_args.args[0])
+
+if __name__ == '__main__':
+    unittest.main()

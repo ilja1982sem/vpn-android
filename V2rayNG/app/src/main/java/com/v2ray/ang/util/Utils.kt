@@ -443,15 +443,12 @@ object Utils {
     }
 
     /**
-     * Get the receiver flags based on the Android version.
+     * App commands and status messages are private to the application UID on every SDK.
+     * AndroidX enforces the non-exported registration on pre-33 devices too.
      *
      * @return The receiver flags.
      */
-    fun receiverFlags(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.RECEIVER_EXPORTED
-    } else {
-        ContextCompat.RECEIVER_NOT_EXPORTED
-    }
+    fun receiverFlags(): Int = ContextCompat.RECEIVER_NOT_EXPORTED
 
     /**
      * Check if the package is Xray.
