@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.main
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
+import com.v2ray.ang.handler.RougeUpdater
 
 /** Locale-neutral state formatted only when it reaches the main UI. */
 sealed interface MainStatus {
@@ -29,11 +30,33 @@ data class MainUiState(
     val shareQRCodeBitmap: android.graphics.Bitmap? = null
 )
 
+data class RougeSettingsState(
+    val ready: Boolean = false,
+    val full: Boolean = false,
+    val dark: Boolean? = null,
+    val saving: Boolean = false,
+    val release: RougeUpdater.Release? = null,
+    val updating: Boolean = false,
+    val progress: Int = 0,
+    val showCheck: Boolean = false
+) {
+    fun modeEnabled(running: Boolean, preparing: Boolean = false): Boolean =
+        ready && !saving && !running && !preparing
+    val themeEnabled: Boolean get() = ready && !saving
+    val updateEnabled: Boolean get() = release != null && !updating
+}
+
 /**
  * All possible user interaction intents
  */
 sealed interface MainAction {
     data object Initialize : MainAction
+    data object InitializeRouge : MainAction
+    data class RougeMode(val full: Boolean) : MainAction
+    data class RougeTheme(val dark: Boolean) : MainAction
+    data object RougeCheck : MainAction
+    data object RougeAutoCheck : MainAction
+    data object RougeUpdate : MainAction
     data object RefreshGroups : MainAction
     data object ToggleService : MainAction
     data object TestCurrentServer : MainAction

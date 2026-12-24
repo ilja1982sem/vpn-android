@@ -9,6 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
@@ -101,7 +104,7 @@ class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
-        OneButtonScreen(mainViewModel = mainViewModel, onToggle = ::handleFabAction)
+        OneButtonScreen(mainViewModel = mainViewModel, preparing = preparingProfile, onToggle = ::handleFabAction)
     }
 
     private fun shareToClipboard(guid: String): Boolean =
@@ -169,7 +172,7 @@ class MainActivity : HelperBaseComponentActivity() {
         }
     }
 
-    private var preparingProfile = false
+    private var preparingProfile by mutableStateOf(false)
 
     private fun requestServiceStart() {
         if (!SettingsManager.isVpnMode()) {

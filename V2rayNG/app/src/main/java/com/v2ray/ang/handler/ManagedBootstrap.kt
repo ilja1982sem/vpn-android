@@ -16,6 +16,14 @@ object ManagedBootstrap {
     private const val ASSET = "managed-profile.json"
     private const val INDIVIDUAL_MARKER = "rouge-individual-v1.txt"
     private const val UPDATE_ASSET = "managed-update-url.txt"
+    private const val FULL_MODE = "rouge_full_mode"
+    private const val DARK_THEME = "rouge_dark_theme"
+
+    fun fullMode(): Boolean = MmkvManager.decodeSettingsBool(FULL_MODE, false)
+    fun setFullMode(full: Boolean): Boolean = MmkvManager.encodeSettings(FULL_MODE, full)
+    fun darkTheme(): Boolean? = MmkvManager.decodeSettingsString(DARK_THEME)?.toBooleanStrictOrNull()
+    fun setDarkTheme(dark: Boolean): Boolean = MmkvManager.encodeSettings(DARK_THEME, dark.toString())
+
     private const val LAST_CHECK = "managed_last_check"
     private const val CHECK_INTERVAL = 6 * 60 * 60 * 1000L
 

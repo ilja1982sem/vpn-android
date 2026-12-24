@@ -11,6 +11,8 @@ object ManagedProfilePolicy {
     // Shared with the Linux routing acceptance test; proxy must remain outbound #0.
     const val ROUTING_JSON = """{"domainStrategy":"IPIfNonMatch","rules":[{"type":"field","inboundTag":["managed-dns-ru"],"outboundTag":"direct"},{"type":"field","inboundTag":["managed-dns-vpn"],"outboundTag":"proxy"},{"type":"field","port":"53","network":"tcp,udp","outboundTag":"dns-out"},{"type":"field","domain":["domain:google.com","domain:google.ru","domain:googlevideo.com","domain:gstatic.com","domain:googleapis.com","domain:youtube.com","domain:youtu.be","domain:ytimg.com","domain:chatgpt.com","domain:openai.com","domain:oaistatic.com","domain:oaiusercontent.com"],"outboundTag":"proxy"},{"type":"field","domain":["geosite:category-ru","domain:ru","domain:su","domain:xn--p1ai","domain:ya.ru","domain:yandex.com","domain:vk.com","domain:ok.ru","domain:mail.ru"],"outboundTag":"direct"},{"type":"field","ip":["geoip:ru","geoip:private"],"outboundTag":"direct"},{"type":"field","domain":["geosite:private"],"outboundTag":"direct"}]}"""
     const val DNS_JSON = """{"hosts":{"common.dot.dns.yandex.net":["77.88.8.8","77.88.8.1"]},"servers":[{"address":"https://1.1.1.1/dns-query","domains":["domain:google.com","domain:google.ru","domain:googlevideo.com","domain:gstatic.com","domain:googleapis.com","domain:youtube.com","domain:youtu.be","domain:ytimg.com","domain:chatgpt.com","domain:openai.com","domain:oaistatic.com","domain:oaiusercontent.com"],"skipFallback":true,"tag":"managed-dns-vpn"},{"address":"https://common.dot.dns.yandex.net/dns-query","domains":["geosite:category-ru","domain:ru","domain:su","domain:xn--p1ai","domain:ya.ru","domain:yandex.com","domain:vk.com","domain:ok.ru","domain:mail.ru"],"skipFallback":true,"tag":"managed-dns-ru"},{"address":"https://1.1.1.1/dns-query","tag":"managed-dns-vpn"},{"address":"https://1.0.0.1/dns-query","tag":"managed-dns-vpn"}],"queryStrategy":"UseIPv4","disableFallbackIfMatch":true}"""
+    const val FULL_ROUTING_JSON = """{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["managed-dns-vpn"],"outboundTag":"proxy"},{"type":"field","port":"53","network":"tcp,udp","outboundTag":"dns-out"},{"type":"field","network":"tcp,udp","outboundTag":"proxy"}]}"""
+    const val FULL_DNS_JSON = """{"servers":[{"address":"https://1.1.1.1/dns-query","tag":"managed-dns-vpn"},{"address":"https://1.0.0.1/dns-query","tag":"managed-dns-vpn"}],"queryStrategy":"UseIPv4"}"""
     const val DIRECT_JSON = """{"protocol":"freedom","tag":"direct","settings":{"domainStrategy":"UseIPv4"}}"""
     const val DNS_OUT_JSON = """{"protocol":"dns","tag":"dns-out","settings":{}}"""
 
@@ -51,7 +53,7 @@ object ManagedProfilePolicy {
         return next.toString()
     }
 
-    fun normalize(input: String): String {
+    fun normalize(input: String, full: Boolean = false): String {
         val root = JsonParser.parseString(input)
         val profile = if (root.isJsonArray && root.asJsonArray.size() == 1) root.asJsonArray[0] else root
         require(profile.isJsonObject) { "Expected a single JSON profile" }
@@ -71,7 +73,7 @@ object ManagedProfilePolicy {
         proxy.addProperty("tag", "proxy")
         config.add("outbounds", JsonArray().apply {
             add(proxy)
-            add(JsonParser.parseString(DIRECT_JSON))
+            if (!full) add(JsonParser.parseString(DIRECT_JSON))
             add(JsonParser.parseString(DNS_OUT_JSON))
         })
         // Loopback only; the upstream Android code adds the native TUN inbound if needed.
@@ -82,8 +84,8 @@ object ManagedProfilePolicy {
             if (obj.get("protocol")?.asString != "tun") obj.addProperty("listen", "127.0.0.1")
             obj.add("sniffing", JsonParser.parseString("""{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}"""))
         }
-        config.add("routing", JsonParser.parseString(ROUTING_JSON))
-        config.add("dns", JsonParser.parseString(DNS_JSON))
+        config.add("routing", JsonParser.parseString(if (full) FULL_ROUTING_JSON else ROUTING_JSON))
+        config.add("dns", JsonParser.parseString(if (full) FULL_DNS_JSON else DNS_JSON))
         config.remove("fakedns")
         config.add("log", JsonObject().apply { addProperty("loglevel", "warning") })
         return config.toString()

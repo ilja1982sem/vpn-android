@@ -16,6 +16,7 @@ import com.v2ray.ang.enums.CoreResolvedType
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.ManagedBootstrap
+import com.v2ray.ang.handler.ManagedProfilePolicy
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.HttpUtil
@@ -109,9 +110,14 @@ object CoreConfigManager {
         if (!runBlocking(Dispatchers.IO) { ManagedBootstrap.permitsProfile(context, raw) }) {
             return ConfigResult(status = false, guid = configContext.guid, errorMessage = context.getString(R.string.toast_config_file_invalid))
         }
-        val result = ConfigResult(true, configContext.guid, raw)
+        // Managed VPN startup reads the persisted mode at the actual core boundary,
+        // including starts from the notification/widget. The cached UUID is never rewritten.
+        val effective = if (SettingsManager.isVpnMode() && ManagedBootstrap.fullMode()) {
+            ManagedProfilePolicy.normalize(raw, full = true)
+        } else raw
+        val result = ConfigResult(true, configContext.guid, effective)
 
-        val json = JsonUtil.parseString(raw)?.takeIf { it.isJsonObject }?.asJsonObject ?: return result
+        val json = JsonUtil.parseString(effective)?.takeIf { it.isJsonObject }?.asJsonObject ?: return result
 
         // Inject or remove traffic statistics configuration based on user preference
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) == true) {

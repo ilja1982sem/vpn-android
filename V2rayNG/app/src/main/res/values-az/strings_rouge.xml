@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">Tənzimləmələri bağla</string>
+    <string name="rouge_all_sites">Bütün saytlar VPN ilə</string>
+    <string name="rouge_foreign_sites">Xarici saytlar VPN ilə</string>
+    <string name="rouge_light">Açıq mövzu</string>
+    <string name="rouge_dark">Tünd mövzu</string>
+    <string name="rouge_check">Bağlantını yoxla</string>
+    <string name="rouge_disconnected">VPN bağlı deyil</string>
+    <string name="rouge_connected">VPN qoşulub</string>
+    <string name="rouge_unavailable">VPN ilə giriş yoxdur</string>
+    <string name="rouge_checking">Bağlantı yoxlanılır…</string>
+    <string name="rouge_connecting">Qoşulur…</string>
+    <string name="rouge_connect">Qoşul</string>
+    <string name="rouge_disconnect">Bağlantını kəs</string>
+    <string name="rouge_version">Versiya %1$s</string>
+    <string name="rouge_ip_unknown">VPN işləyir; xarici IP müəyyən edilmədi</string>
+    <string name="rouge_ip_result">VPN işləyir · IP: %1$s</string>
+    <string name="rouge_update">%1$s versiyasına yenilə</string>
+    <string name="rouge_download_progress">Endirilir %1$d%%</string>
+    <string name="rouge_install_permission">Bu mənbədən quraşdırmaya icazə verin və Yenilə düyməsini yenidən basın.</string>
+    <string name="rouge_update_failed">Tətbiq yenilənmədi. Yenidən cəhd edin.</string>
+    <string name="rouge_settings_failed">Tənzimləmələr saxlanılmadı.</string>
+</resources>

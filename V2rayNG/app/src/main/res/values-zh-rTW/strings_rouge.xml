@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">關閉設定</string>
+    <string name="rouge_all_sites">所有網站透過 VPN</string>
+    <string name="rouge_foreign_sites">國外網站透過 VPN</string>
+    <string name="rouge_light">淺色主題</string>
+    <string name="rouge_dark">深色主題</string>
+    <string name="rouge_check">檢查連線</string>
+    <string name="rouge_disconnected">VPN 已中斷</string>
+    <string name="rouge_connected">VPN 已連線</string>
+    <string name="rouge_unavailable">無法透過 VPN 存取</string>
+    <string name="rouge_checking">正在檢查連線…</string>
+    <string name="rouge_connecting">正在連線…</string>
+    <string name="rouge_connect">連線</string>
+    <string name="rouge_disconnect">中斷連線</string>
+    <string name="rouge_version">版本 %1$s</string>
+    <string name="rouge_ip_unknown">VPN 可用；無法取得外部 IP</string>
+    <string name="rouge_ip_result">VPN 可用 · IP：%1$s</string>
+    <string name="rouge_update">更新至 %1$s</string>
+    <string name="rouge_download_progress">正在下載 %1$d%%</string>
+    <string name="rouge_install_permission">允許從此來源安裝，然後再次點選更新。</string>
+    <string name="rouge_update_failed">無法更新應用程式，請重試。</string>
+    <string name="rouge_settings_failed">無法儲存設定。</string>
+</resources>

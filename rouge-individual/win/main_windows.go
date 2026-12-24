@@ -82,6 +82,7 @@ var configBytes []byte
 var page = 0
 var settings = preferences{Full: true, Dark: true, Tray: true, Transport: "stream-one"}
 var header, action, toggle, navHome, navDiag, navSettings, modeLabel, diagTitle, settingsTitle, autoButton, trayButton, themeButton, exitButton, launchButton, settingsNote uintptr
+var brandVPN, lightThemeButton uintptr
 var updates = make(chan func(), 64)
 
 func post(f func()) { updates <- f; call(u, "PostMessageW", hwnd, 0x8001, 0, 0) }
@@ -150,7 +151,7 @@ func runConnect() {
 		return
 	}
 	if proc != nil {
-		text(output, "Остановите оставшееся ядро через Настройки.")
+		box(hwnd, "Сначала снимите блокировку в настройках.")
 		return
 	}
 	raw, endpoint, err := configTransport(profile, settings.Full, settings.Transport)
@@ -415,22 +416,23 @@ func runDiag() {
 	}
 	busy = true
 	apply()
-	text(output, "Проверка IPv4, IPv6 и DNS (ipify.org и bash.ws)…")
-	p := proc
+	p, want := proc, expected
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		s := diag(ctx, expected)
+		ip, err := confirmConnectionIP(ctx)
 		post(func() {
-			if proc != p {
-				busy = false
-				apply()
-				return
-			}
 			busy = false
-			text(output, s)
-			refreshUI()
 			apply()
+			if proc != p || !connected {
+				box(hwnd, "VPN отключён во время проверки.")
+			} else if err != nil {
+				box(hwnd, "Не удалось подтвердить внешний IP.")
+			} else if ip != want {
+				box(hwnd, "Внешний IP: "+ip+"\r\nНе совпадает с ожидаемым адресом VPN.")
+			} else {
+				box(hwnd, "VPN подключён.\r\nВнешний IP: "+ip)
+			}
 		})
 	}()
 }
@@ -483,64 +485,25 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		case 110:
 			page = 0
 			refreshUI()
-		case 111:
-			page = 1
-			refreshUI()
+			call(u, "SetFocus", navSettings)
 		case 112:
 			page = 2
-			checkLaunch()
 			refreshUI()
+			call(u, "SetFocus", navHome)
 		case 113, 126:
 			if !connected && !busy && !locked {
-				settings.Full = !settings.Full
+				settings.Full = wp&0xffff == 113
 				savePrefs()
 				refreshUI()
 			}
-		case 127:
-			if !connected && !busy && !locked {
-				menu := call(u, "CreatePopupMenu")
-				if menu == 0 {
-					return 0
-				}
-				for i, mode := range []string{"packet-up", "stream-up", "stream-one"} {
-					flags := uintptr(0)
-					if mode == transportMode(settings.Transport) {
-						flags = 8
-					}
-					call(u, "AppendMenuW", menu, flags, uintptr(200+i), w(mode))
-				}
-				var r rect
-				call(u, "GetWindowRect", transportButton, uintptr(unsafe.Pointer(&r)))
-				chosen := call(u, "TrackPopupMenu", menu, 0x100|2, uintptr(r.left), uintptr(r.bottom), 0, hwnd, 0)
-				call(u, "DestroyMenu", menu)
-				if chosen >= 200 && chosen <= 202 && !connected && !busy && !locked {
-					settings.Transport = []string{"packet-up", "stream-up", "stream-one"}[chosen-200]
-					savePrefs()
-					refreshUI()
-				}
-			}
-		case 114:
-			settings.Dark = !settings.Dark
+		case 114, 115:
+			settings.Dark = wp&0xffff == 114
 			applyWindowTheme()
 			savePrefs()
 			refreshUI()
-		case 115:
-			settings.Tray = !settings.Tray
-			savePrefs()
-			refreshUI()
-		case 116:
-			settings.AutoConnect = !settings.AutoConnect
-			savePrefs()
-			refreshUI()
-		case 117:
-			toggleLaunch()
-		case 121, 123:
-			if !busy {
-				if release != nil {
-					runUpdate()
-				} else {
-					startUpdateCheck(true)
-				}
+		case 121:
+			if !busy && release != nil {
+				runUpdate()
 			}
 		case 122:
 			if !busy && locked && !connected {
@@ -548,12 +511,12 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 					runDisconnect(false)
 				}
 			}
-		case 118, 120:
+		case 120:
 			exitApp(h)
 		case 119:
 			call(u, "ShowWindow", h, 9)
 			call(u, "SetForegroundWindow", h)
-		case 101, 125:
+		case 101:
 			if !busy {
 				if connected {
 					runDisconnect(false)
@@ -563,12 +526,6 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			}
 		case 102:
 			runDiag()
-		case 124:
-			runKillTest()
-		case 103:
-			if connected && !busy {
-				call(shell, "ShellExecuteW", h, w("open"), w("https://ipleak.net/"), 0, 0, 1)
-			}
 		}
 		return 0
 	case 0x10:
@@ -595,6 +552,9 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		if lp == sub || lp == status || lp == settingsNote {
 			color = p.muted
 		}
+		if lp == brandVPN {
+			color = p.accent
+		}
 		if lp == status && connected {
 			color = p.green
 		}
@@ -611,6 +571,34 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 func makeFont(size int, weight uintptr) uintptr {
 	return call(g, "CreateFontW", uintptr(-px(size)), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, w("Segoe UI"))
 }
+func createRougeControls() {
+	// One centered home screen, with a single settings entry in the upper right.
+	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 312, 13, 36, 36, 112)
+	header = add("STATIC", "", 3|0x200, 165, 65, 40, 40, 0)
+	call(u, "SendMessageW", header, 0x170, loadHeaderIcon(), 0)
+	title = add("STATIC", "rouge", 2, 55, 119, 147, 30, 0)
+	call(u, "SendMessageW", title, 0x30, headFont, 1)
+	brandVPN = add("STATIC", "vpn", 0, 204, 119, 100, 30, 0)
+	call(u, "SendMessageW", brandVPN, 0x30, headFont, 1)
+	sub = add("STATIC", "Freedom in one touch.", 1, 15, 155, 340, 22, 0)
+	status = add("STATIC", "VPN отключён", 1, 15, 218, 340, 44, 0)
+	connect = add("BUTTON", "Подключить", 0x10000|0xB, 95, 270, 180, 180, 101)
+	settingsNote = add("STATIC", "Версия "+version, 1, 15, 525, 340, 28, 0)
+
+	// Settings are one panel; preserve the saved routing/transport and WFP semantics.
+	settingsTitle = add("STATIC", "Настройки", 1, 62, 18, 246, 30, 0)
+	call(u, "SendMessageW", settingsTitle, 0x30, headFont, 1)
+	navHome = add("BUTTON", "Закрыть настройки", 0x10000|0xB, 312, 13, 36, 36, 110)
+	toggle = add("BUTTON", "Все сайты через VPN", 0x10000|0xB, 23, 80, 158, 60, 113)
+	modeLabel = add("BUTTON", "Зарубежные сайты через VPN", 0x10000|0xB, 189, 80, 158, 60, 126)
+	lightThemeButton = add("BUTTON", "Светлая тема", 0x10000|0xB, 23, 152, 158, 60, 115)
+	themeButton = add("BUTTON", "Тёмная тема", 0x10000|0xB, 189, 152, 158, 60, 114)
+	diagnostics = add("BUTTON", "Проверить подключение", 0x10000|0xB, 23, 224, 324, 60, 102)
+	updateButton = add("BUTTON", "Обновить", 0x10000|0xB, 23, 296, 324, 60, 121)
+	unlockButton = add("BUTTON", "Снять блокировку", 0x10000|0xB, 23, 368, 324, 60, 122)
+
+}
+
 func main() {
 	runtime.LockOSThread()
 	call(u, "SetProcessDPIAware")
@@ -715,38 +703,8 @@ func main() {
 	}
 	font = makeFont(15, 400)
 	headFont = makeFont(22, 600)
-	header = add("STATIC", "", 3|0x200, 21, 12, 40, 40, 0)
-	call(u, "SendMessageW", header, 0x170, loadHeaderIcon(), 0)
-	title = add("STATIC", "Rouge VPN", 0, 69, 19, 204, 30, 0)
-	call(u, "SendMessageW", title, 0x30, headFont, 1)
-	sub = add("STATIC", "Freedom in one touch.", 1, 15, 62, 340, 22, 0)
-	connect = add("BUTTON", "Подключить", 0x10000|0xB, 80, 112, 210, 210, 101)
-	action = add("BUTTON", "Подключить", 0x10000|0xB, 15, 332, 340, 33, 125)
-	call(u, "SendMessageW", action, 0x30, headFont, 1)
-	status = add("STATIC", "VPN отключён", 1, 15, 372, 340, 44, 0)
-	modeLabel = add("BUTTON", "Весь трафик через VPN", 0x10000|0xB, 23, 431, 268, 32, 126)
-	toggle = add("BUTTON", "Весь трафик через VPN", 0x10000|0xB, 297, 431, 50, 32, 113)
-	diagTitle = add("STATIC", "Диагностика", 0, 23, 62, 320, 30, 0)
-	call(u, "SendMessageW", diagTitle, 0x30, headFont, 1)
-	diagnostics = add("BUTTON", "Проверить IP / DNS / IPv6", 0x10000|0xB, 23, 110, 324, 44, 102)
-	browser = add("BUTTON", "WebRTC / BitTorrent — браузер", 0x10000|0xB, 23, 164, 324, 44, 103)
-	killTestButton = add("BUTTON", "Испытать Kill Switch", 0x10000|0xB, 23, 218, 324, 44, 124)
-	output = add("EDIT", "Проверки ещё не выполнялись.\r\nПодключите VPN для диагностики.", 0x0004|0x0800|0x0040|0x00200000, 23, 272, 324, 187, 0)
-	settingsTitle = add("STATIC", "Настройки", 0, 23, 62, 320, 30, 0)
-	call(u, "SendMessageW", settingsTitle, 0x30, headFont, 1)
-	themeButton = add("BUTTON", "Сменить тему", 0x10000|0xB, 312, 13, 36, 36, 114)
-	trayButton = add("BUTTON", "Сворачивать в трей", 0x10000|0xB, 23, 110, 324, 44, 115)
-	autoButton = add("BUTTON", "Автоподключение при запуске", 0x10000|0xB, 23, 164, 324, 44, 116)
-	launchButton = add("BUTTON", "Запуск вместе с Windows", 0x10000|0xB, 23, 218, 324, 44, 117)
+	createRougeControls()
 
-	settingsNote = add("STATIC", "Версия 0.3.8", 0, 23, 390, 125, 44, 0)
-	transportButton = add("BUTTON", "Режим соединения: packet-up", 0x10000|0xB, 23, 326, 324, 44, 127)
-	unlockButton = add("BUTTON", "Снять блокировку", 0x10000|0xB, 23, 272, 324, 44, 122)
-	updateButton = add("BUTTON", "Обновить", 0x10000|0xB, 151, 390, 196, 44, 121)
-	updateIcon = add("BUTTON", "Обновление доступно", 0x10000|0xB, 273, 13, 36, 36, 123)
-	navHome = add("BUTTON", "Главная", 0x10000|0xB, 12, 484, 114, 65, 110)
-	navDiag = add("BUTTON", "Диагностика", 0x10000|0xB, 128, 484, 114, 65, 111)
-	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 244, 484, 114, 65, 112)
 	if locked {
 		text(status, "Интернет заблокирован · Kill Switch")
 	}

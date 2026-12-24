@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">Close settings</string>
+    <string name="rouge_all_sites">All sites via VPN</string>
+    <string name="rouge_foreign_sites">Foreign sites via VPN</string>
+    <string name="rouge_light">Light theme</string>
+    <string name="rouge_dark">Dark theme</string>
+    <string name="rouge_check">Check connection</string>
+    <string name="rouge_disconnected">VPN disconnected</string>
+    <string name="rouge_connected">VPN connected</string>
+    <string name="rouge_unavailable">No VPN access</string>
+    <string name="rouge_checking">Checking connection…</string>
+    <string name="rouge_connecting">Connecting…</string>
+    <string name="rouge_connect">Connect</string>
+    <string name="rouge_disconnect">Disconnect</string>
+    <string name="rouge_version">Version %1$s</string>
+    <string name="rouge_ip_unknown">VPN reachable; external IP unavailable</string>
+    <string name="rouge_ip_result">VPN reachable · IP: %1$s</string>
+    <string name="rouge_update">Update to %1$s</string>
+    <string name="rouge_download_progress">Downloading %1$d%%</string>
+    <string name="rouge_install_permission">Allow installation from this source, then tap Update again.</string>
+    <string name="rouge_update_failed">Could not update the app. Try again.</string>
+    <string name="rouge_settings_failed">Could not save settings.</string>
+    <string name="rouge_brand" translatable="false">rouge</string>
+    <string name="rouge_suffix" translatable="false">vpn</string>
+    <string name="rouge_slogan" translatable="false">Freedom in one touch.</string>
+</resources>

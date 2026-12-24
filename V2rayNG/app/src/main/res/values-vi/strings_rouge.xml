@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">Đóng cài đặt</string>
+    <string name="rouge_all_sites">Mọi trang web qua VPN</string>
+    <string name="rouge_foreign_sites">Trang web nước ngoài qua VPN</string>
+    <string name="rouge_light">Giao diện sáng</string>
+    <string name="rouge_dark">Giao diện tối</string>
+    <string name="rouge_check">Kiểm tra kết nối</string>
+    <string name="rouge_disconnected">VPN đã ngắt</string>
+    <string name="rouge_connected">VPN đã kết nối</string>
+    <string name="rouge_unavailable">Không truy cập được qua VPN</string>
+    <string name="rouge_checking">Đang kiểm tra kết nối…</string>
+    <string name="rouge_connecting">Đang kết nối…</string>
+    <string name="rouge_connect">Kết nối</string>
+    <string name="rouge_disconnect">Ngắt kết nối</string>
+    <string name="rouge_version">Phiên bản %1$s</string>
+    <string name="rouge_ip_unknown">VPN khả dụng; không xác định được IP công cộng</string>
+    <string name="rouge_ip_result">VPN khả dụng · IP: %1$s</string>
+    <string name="rouge_update">Cập nhật lên %1$s</string>
+    <string name="rouge_download_progress">Đang tải %1$d%%</string>
+    <string name="rouge_install_permission">Cho phép cài đặt từ nguồn này rồi nhấn Cập nhật lần nữa.</string>
+    <string name="rouge_update_failed">Không thể cập nhật ứng dụng. Hãy thử lại.</string>
+    <string name="rouge_settings_failed">Không thể lưu cài đặt.</string>
+</resources>

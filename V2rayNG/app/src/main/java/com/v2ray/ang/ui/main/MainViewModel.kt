@@ -19,6 +19,8 @@ import com.v2ray.ang.extension.isComplexType
 import com.v2ray.ang.extension.matchesPattern
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.handler.SubscriptionInfoParser
+import com.v2ray.ang.handler.ManagedBootstrap
+import com.v2ray.ang.handler.RougeUpdater
 import com.v2ray.ang.ui.base.BaseViewModel
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CancellationException
@@ -33,6 +35,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -86,6 +90,84 @@ class MainViewModel(
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private val _rouge = MutableStateFlow(RougeSettingsState())
+    val rouge: StateFlow<RougeSettingsState> = _rouge.asStateFlow()
+    private var rougeInit: Job? = null
+
+    private fun initializeRouge() {
+        if (rougeInit != null) return
+        rougeInit = viewModelScope.launch {
+            val (full, dark) = withContext(ioDispatcher) { ManagedBootstrap.fullMode() to ManagedBootstrap.darkTheme() }
+            _rouge.update { it.copy(ready = true, full = full, dark = dark) }
+            // Check immediately and on each connection transition, then periodically.
+            uiState.map { it.isRunning }.distinctUntilChanged().collectLatest {
+                while (true) {
+                    try {
+                        val release = withContext(ioDispatcher) { RougeUpdater.check(app) }
+                        _rouge.update { it.copy(release = release) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        // Do not log a private release URL or leave the VPN unusable.
+                        LogUtil.w("ManagedVPN", "UPDATE_CHECK_FAILED: ${error.javaClass.simpleName}")
+                    }
+                    kotlinx.coroutines.delay(6 * 60 * 60 * 1000L)
+                }
+            }
+        }
+    }
+
+    private fun saveRougeSetting(full: Boolean? = null, dark: Boolean? = null) {
+        if (full != null && !_rouge.value.modeEnabled(uiState.value.isRunning)) return
+        if (full == null && !_rouge.value.themeEnabled) return
+        _rouge.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            try {
+                val ok = withContext(ioDispatcher) {
+                    if (full != null) ManagedBootstrap.setFullMode(full)
+                    else ManagedBootstrap.setDarkTheme(requireNotNull(dark))
+                }
+                if (ok) _rouge.update { it.copy(full = full ?: it.full, dark = dark ?: it.dark) }
+                else toastError(R.string.rouge_settings_failed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w("ManagedVPN", "SETTINGS_SAVE_FAILED: ${error.javaClass.simpleName}")
+                toastError(R.string.rouge_settings_failed)
+            } finally {
+                _rouge.update { it.copy(saving = false) }
+            }
+        }
+    }
+
+    private fun updateRouge() {
+        val release = _rouge.value.release ?: return
+        if (!_rouge.value.updateEnabled) return
+        _rouge.update { it.copy(updating = true, progress = 0) }
+        viewModelScope.launch {
+            try {
+                if (!withContext(ioDispatcher) { RougeUpdater.canInstall(app) }) {
+                    RougeUpdater.requestInstallPermission(app)
+                    toast(R.string.rouge_install_permission)
+                    return@launch
+                }
+                val apk = withContext(ioDispatcher) {
+                    RougeUpdater.download(app, release) { progress ->
+                        _rouge.update { it.copy(progress = progress) }
+                    }
+                }
+                RougeUpdater.install(app, apk)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w("ManagedVPN", "UPDATE_FAILED: ${error.javaClass.simpleName}")
+                toastError(R.string.rouge_update_failed)
+            } finally {
+                _rouge.update { it.copy(updating = false) }
+            }
+        }
+    }
 
     // ---------- Keyword filtering ----------
     @Volatile
@@ -276,6 +358,17 @@ class MainViewModel(
     fun onAction(action: MainAction) {
         when (action) {
             MainAction.Initialize -> initialize()
+            MainAction.InitializeRouge -> initializeRouge()
+            is MainAction.RougeMode -> saveRougeSetting(full = action.full)
+            is MainAction.RougeTheme -> saveRougeSetting(dark = action.dark)
+            MainAction.RougeCheck -> {
+                if (uiState.value.isRunning && !uiState.value.isTesting) {
+                    _rouge.update { it.copy(showCheck = true) }
+                    testCurrentServerRealPing()
+                }
+            }
+            MainAction.RougeAutoCheck -> testCurrentServerRealPing()
+            MainAction.RougeUpdate -> updateRouge()
             MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
             MainAction.TestAllServers -> testAllRealPing(true)
             MainAction.TestRealAllServers -> testAllRealPing()

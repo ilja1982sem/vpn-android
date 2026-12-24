@@ -12,9 +12,12 @@ on:
       - 'compile-hevtun.sh'
       - 'scripts/install-geo-assets.sh'
       - '.github/workflows/rouge-individual-check.yml'
+      - '.github/workflows/rouge-individual-emulator.yml'
+      - 'scripts/rouge-individual-emulator.py'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: rouge-individual-check-${{ github.ref }}
@@ -161,3 +164,8 @@ jobs:
           path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
           if-no-files-found: error
           retention-days: 3
+
+
+  android-device:
+    needs: android
+    uses: ./.github/workflows/rouge-individual-emulator.yml

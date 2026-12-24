@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">关闭设置</string>
+    <string name="rouge_all_sites">所有网站通过 VPN</string>
+    <string name="rouge_foreign_sites">国外网站通过 VPN</string>
+    <string name="rouge_light">浅色主题</string>
+    <string name="rouge_dark">深色主题</string>
+    <string name="rouge_check">检查连接</string>
+    <string name="rouge_disconnected">VPN 已断开</string>
+    <string name="rouge_connected">VPN 已连接</string>
+    <string name="rouge_unavailable">无法通过 VPN 访问</string>
+    <string name="rouge_checking">正在检查连接…</string>
+    <string name="rouge_connecting">正在连接…</string>
+    <string name="rouge_connect">连接</string>
+    <string name="rouge_disconnect">断开连接</string>
+    <string name="rouge_version">版本 %1$s</string>
+    <string name="rouge_ip_unknown">VPN 可用；无法获取外部 IP</string>
+    <string name="rouge_ip_result">VPN 可用 · IP：%1$s</string>
+    <string name="rouge_update">更新到 %1$s</string>
+    <string name="rouge_download_progress">正在下载 %1$d%%</string>
+    <string name="rouge_install_permission">允许从此来源安装，然后再次点击更新。</string>
+    <string name="rouge_update_failed">无法更新应用，请重试。</string>
+    <string name="rouge_settings_failed">无法保存设置。</string>
+</resources>

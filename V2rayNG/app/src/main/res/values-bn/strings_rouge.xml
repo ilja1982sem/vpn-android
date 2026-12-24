@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">সেটিংস বন্ধ করুন</string>
+    <string name="rouge_all_sites">সব সাইট VPN দিয়ে</string>
+    <string name="rouge_foreign_sites">বিদেশি সাইট VPN দিয়ে</string>
+    <string name="rouge_light">হালকা থিম</string>
+    <string name="rouge_dark">গাঢ় থিম</string>
+    <string name="rouge_check">সংযোগ পরীক্ষা</string>
+    <string name="rouge_disconnected">VPN বিচ্ছিন্ন</string>
+    <string name="rouge_connected">VPN সংযুক্ত</string>
+    <string name="rouge_unavailable">VPN দিয়ে প্রবেশ করা যাচ্ছে না</string>
+    <string name="rouge_checking">সংযোগ পরীক্ষা হচ্ছে…</string>
+    <string name="rouge_connecting">সংযুক্ত হচ্ছে…</string>
+    <string name="rouge_connect">সংযোগ করুন</string>
+    <string name="rouge_disconnect">বিচ্ছিন্ন করুন</string>
+    <string name="rouge_version">সংস্করণ %1$s</string>
+    <string name="rouge_ip_unknown">VPN সচল; বাহ্যিক IP পাওয়া যায়নি</string>
+    <string name="rouge_ip_result">VPN সচল · IP: %1$s</string>
+    <string name="rouge_update">%1$s সংস্করণে আপডেট</string>
+    <string name="rouge_download_progress">ডাউনলোড হচ্ছে %1$d%%</string>
+    <string name="rouge_install_permission">এই উৎস থেকে ইনস্টল করার অনুমতি দিন, তারপর আবার আপডেট চাপুন।</string>
+    <string name="rouge_update_failed">অ্যাপ আপডেট করা যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="rouge_settings_failed">সেটিংস সংরক্ষণ করা যায়নি।</string>
+</resources>

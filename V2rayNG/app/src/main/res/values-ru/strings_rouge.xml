@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">Закрыть настройки</string>
+    <string name="rouge_all_sites">Все сайты через VPN</string>
+    <string name="rouge_foreign_sites">Зарубежные сайты через VPN</string>
+    <string name="rouge_light">Светлая тема</string>
+    <string name="rouge_dark">Тёмная тема</string>
+    <string name="rouge_check">Проверить подключение</string>
+    <string name="rouge_disconnected">VPN отключён</string>
+    <string name="rouge_connected">VPN подключён</string>
+    <string name="rouge_unavailable">Нет доступа через VPN</string>
+    <string name="rouge_checking">Проверяем соединение…</string>
+    <string name="rouge_connecting">Подключение…</string>
+    <string name="rouge_connect">Подключить</string>
+    <string name="rouge_disconnect">Отключить</string>
+    <string name="rouge_version">Версия %1$s</string>
+    <string name="rouge_ip_unknown">VPN доступен · IP не определён</string>
+    <string name="rouge_ip_result">VPN доступен · IP: %1$s</string>
+    <string name="rouge_update">Обновить до %1$s</string>
+    <string name="rouge_download_progress">Загрузка %1$d%%</string>
+    <string name="rouge_install_permission">Разрешите установку из этого источника и нажмите «Обновить» ещё раз.</string>
+    <string name="rouge_update_failed">Не удалось обновить приложение. Попробуйте ещё раз.</string>
+    <string name="rouge_settings_failed">Не удалось сохранить настройки.</string>
+</resources>

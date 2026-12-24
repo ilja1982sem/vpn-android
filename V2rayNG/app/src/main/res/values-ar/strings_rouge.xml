@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">إغلاق الإعدادات</string>
+    <string name="rouge_all_sites">كل المواقع عبر VPN</string>
+    <string name="rouge_foreign_sites">المواقع الأجنبية عبر VPN</string>
+    <string name="rouge_light">المظهر الفاتح</string>
+    <string name="rouge_dark">المظهر الداكن</string>
+    <string name="rouge_check">فحص الاتصال</string>
+    <string name="rouge_disconnected">VPN غير متصل</string>
+    <string name="rouge_connected">VPN متصل</string>
+    <string name="rouge_unavailable">لا يوجد وصول عبر VPN</string>
+    <string name="rouge_checking">جارٍ فحص الاتصال…</string>
+    <string name="rouge_connecting">جارٍ الاتصال…</string>
+    <string name="rouge_connect">اتصال</string>
+    <string name="rouge_disconnect">قطع الاتصال</string>
+    <string name="rouge_version">الإصدار %1$s</string>
+    <string name="rouge_ip_unknown">VPN متاح؛ تعذر تحديد IP الخارجي</string>
+    <string name="rouge_ip_result">VPN متاح · IP: %1$s</string>
+    <string name="rouge_update">التحديث إلى %1$s</string>
+    <string name="rouge_download_progress">جارٍ التنزيل %1$d%%</string>
+    <string name="rouge_install_permission">اسمح بالتثبيت من هذا المصدر ثم اضغط على تحديث مجددًا.</string>
+    <string name="rouge_update_failed">تعذر تحديث التطبيق. حاول مجددًا.</string>
+    <string name="rouge_settings_failed">تعذر حفظ الإعدادات.</string>
+</resources>

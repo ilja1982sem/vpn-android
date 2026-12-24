@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rouge_close_settings">بستن تنظیمات</string>
+    <string name="rouge_all_sites">همه وب‌سایت‌ها با VPN</string>
+    <string name="rouge_foreign_sites">وب‌سایت‌های خارجی با VPN</string>
+    <string name="rouge_light">پوسته روشن</string>
+    <string name="rouge_dark">پوسته تیره</string>
+    <string name="rouge_check">بررسی اتصال</string>
+    <string name="rouge_disconnected">VPN قطع است</string>
+    <string name="rouge_connected">VPN متصل است</string>
+    <string name="rouge_unavailable">دسترسی از طریق VPN برقرار نیست</string>
+    <string name="rouge_checking">در حال بررسی اتصال…</string>
+    <string name="rouge_connecting">در حال اتصال…</string>
+    <string name="rouge_connect">اتصال</string>
+    <string name="rouge_disconnect">قطع اتصال</string>
+    <string name="rouge_version">نسخه %1$s</string>
+    <string name="rouge_ip_unknown">VPN در دسترس است؛ IP خارجی نامشخص است</string>
+    <string name="rouge_ip_result">VPN در دسترس است · IP: %1$s</string>
+    <string name="rouge_update">به‌روزرسانی به %1$s</string>
+    <string name="rouge_download_progress">در حال دانلود %1$d%%</string>
+    <string name="rouge_install_permission">اجازه نصب از این منبع را بدهید و دوباره به‌روزرسانی را بزنید.</string>
+    <string name="rouge_update_failed">به‌روزرسانی ناموفق بود. دوباره تلاش کنید.</string>
+    <string name="rouge_settings_failed">ذخیره تنظیمات ناموفق بود.</string>
+</resources>

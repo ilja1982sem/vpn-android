@@ -1,18 +1,17 @@
 name: Rouge Android device compatibility
 
 on:
-  push:
-    branches: ['gpt/individual-vpn-20261223']
-    paths:
-      - '.github/workflows/rouge-individual-emulator.yml'
-      - 'scripts/rouge-individual-emulator.py'
-      - 'rouge-individual/server/personalize_android.py'
+  workflow_call:
+    inputs:
+      build_run:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       build_run:
         description: Successful Rouge candidate build run ID (same Android sources)
         type: string
-        default: '51616873643'
+        required: true
 
 permissions:
   contents: read
@@ -37,9 +36,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the already built APK has the same source
+        if: inputs.build_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_RUN: ${{ inputs.build_run || '51616873643' }}
+          BUILD_RUN: ${{ inputs.build_run }}
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
@@ -55,11 +55,17 @@ jobs:
           sha="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["head_sha"])' "$RUNNER_TEMP/build-run.json")"
           git diff --exit-code "$sha" HEAD -- V2rayNG AndroidLibXrayLite hev-socks5-tunnel compile-hevtun.sh scripts/install-geo-assets.sh
       - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
         with:
           name: android-debug-no-vpn-credentials
           path: rouge-built-apks
-          run-id: ${{ inputs.build_run || '51616873643' }}
+          run-id: ${{ inputs.build_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with:
+          name: android-debug-no-vpn-credentials
+          path: rouge-built-apks
       - uses: actions/setup-java@v6.1.0
         with:
           distribution: temurin

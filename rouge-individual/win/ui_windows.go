@@ -89,41 +89,28 @@ func refreshUI() {
 	if navHome == 0 {
 		return
 	}
-	for _, h := range []uintptr{sub, connect, action, status, modeLabel, toggle} {
+	for _, h := range []uintptr{header, title, brandVPN, sub, connect, status, settingsNote, navSettings} {
 		show(h, page == 0)
 	}
-	for _, h := range []uintptr{diagTitle, diagnostics, browser, killTestButton, output} {
-		show(h, page == 1)
-	}
-	for _, h := range []uintptr{settingsTitle, trayButton, autoButton, launchButton, exitButton, settingsNote, transportButton} {
+	for _, h := range []uintptr{settingsTitle, navHome, toggle, modeLabel, lightThemeButton, themeButton, diagnostics} {
 		show(h, page == 2)
 	}
 	show(updateButton, page == 2 && release != nil)
 	show(unlockButton, page == 2 && locked && !connected)
-	// A compact update invitation is visible even on the home screen.
-	show(updateIcon, false)
-	enable(updateIcon, !busy && !updateChecking)
-	enable(updateButton, !busy && !updateChecking)
-	enable(transportButton, !connected && !busy && !locked)
-	text(transportButton, "XHTTP: "+transportMode(settings.Transport))
-	enable(toggle, !connected && !busy && !locked)
-	// Label remains readable; command handler enforces the routing lock.
-	if settings.Dark {
-		text(themeButton, "Включить светлую тему")
-	} else {
-		text(themeButton, "Включить тёмную тему")
+	canChangeMode := !connected && !busy && !locked
+	enable(toggle, canChangeMode)
+	enable(modeLabel, canChangeMode)
+	enable(diagnostics, connected && !busy)
+	enable(unlockButton, !busy)
+	enable(updateButton, !busy && !updateChecking && (!locked || connected))
+	if release != nil {
+		text(updateButton, "Обновить до "+release.Name)
 	}
-	if settings.Full {
-		text(modeLabel, "Весь трафик через VPN")
-	} else {
-		text(modeLabel, "Выборочный VPN")
-	}
-	// Invalidate only controls whose rendered state changed.
 	states := map[uintptr]string{
-		connect: fmt.Sprint(connected, busy), action: currentButtonText(action), status: fmt.Sprint(connected),
-		toggle: fmt.Sprint(settings.Full), modeLabel: fmt.Sprint(settings.Full), navHome: fmt.Sprint(page == 0), navDiag: fmt.Sprint(page == 1), navSettings: fmt.Sprint(page == 2),
-		themeButton: fmt.Sprint(settings.Dark), trayButton: fmt.Sprint(settings.Tray), autoButton: fmt.Sprint(settings.AutoConnect), launchButton: fmt.Sprint(launchEnabled),
-		transportButton: settings.Transport, updateButton: fmt.Sprint(release), updateIcon: fmt.Sprint(release != nil),
+		connect: fmt.Sprint(connected, busy, currentButtonText(connect)),
+		toggle: fmt.Sprint(settings.Full, canChangeMode), modeLabel: fmt.Sprint(settings.Full, canChangeMode),
+		lightThemeButton: fmt.Sprint(settings.Dark), themeButton: fmt.Sprint(settings.Dark),
+		updateButton: fmt.Sprint(release, busy, updateChecking), status: fmt.Sprint(connected),
 	}
 	for h, state := range states {
 		if h != 0 && paintStates[h] != state {
@@ -131,7 +118,6 @@ func refreshUI() {
 			call(u, "InvalidateRect", h, 0, 0)
 		}
 	}
-
 }
 
 type rect struct{ left, top, right, bottom int32 }
@@ -336,65 +322,52 @@ func drawButton(d *drawItem) {
 	v := func(n int) int32 { return int32(px(n)) }
 	switch d.id {
 	case 101:
-		bc := uintptr(0x00514d4d)
-		if !settings.Dark {
-			bc = 0x00d8d5d5
-		}
-		ic := p.fg
+		bc := p.accent
 		if connected {
-			bc = 0x00559a25
-			ic = 0xffffff
-		}
-		if busy {
-			ic = p.muted
+			bc = 0x004e7721
 		}
 		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
-			cx, cy := (b.left+b.right)/2, (b.top+b.bottom)/2
-			z := int32(px(94) * n)
-			glyphShape(h, rect{cx - z, cy - z, cx + z, cy + z}, bc, bc, 1, true, 0)
+			z := int32(px(82) * n)
+			mx, my := (b.left+b.right)/2, (b.top+b.bottom)/2
+			glyphShape(h, rect{mx-z, my-z, mx+z, my+z}, bc, bc, 1, true, 0)
 		})
-		vectorIcon(dc, cx, cy, px(60), ic, 101)
-	case 125:
-		labelWithFont(dc, currentButtonText(d.hwnd), r, c, true, headFont)
-	case 114, 123:
-		vectorIcon(dc, cx, cy, px(24), c, d.id)
-	case 126:
-		label(dc, currentButtonText(d.hwnd), r, p.fg, false)
-	case 113:
-		toggleDraw(dc, cx-v(23), cy-v(13), settings.Full, d.state&4 != 0, hotControl == d.hwnd || hotControl == modeLabel, p)
-	case 110, 111, 112:
-		active := int(d.id)-110 == page
-		cy = r.top + v(19)
-		iconColor := p.fg
-		iconPalette := p
-		if active {
-			iconPalette.bg = p.accent
-			iconColor = 0xffffff
-		} else if hotControl == d.hwnd {
-			iconPalette.bg = hoverSurface(p)
+		white := uintptr(0xffffff)
+		vectorIcon(dc, cx, cy-v(17), px(49), white, 101)
+		label(dc, currentButtonText(d.hwnd), rect{r.left, cy+v(17), r.right, cy+v(50)}, white, true)
+	case 110:
+		line(dc, c, 2, point{cx-v(6), cy-v(6)}, point{cx+v(6), cy+v(6)})
+		line(dc, c, 2, point{cx+v(6), cy-v(6)}, point{cx-v(6), cy+v(6)})
+	case 112:
+		for _, offset := range []int32{-v(6), 0, v(6)} {
+			shape(dc, rect{cx-v(2), cy+offset-v(2), cx+v(2), cy+offset+v(2)}, c, c, 1, true)
 		}
-		drawNavGlyph(dc, cx, cy, d.id, iconColor, iconPalette)
-		names := []string{"Главная", "Диагностика", "Настройки"}
-		label(dc, names[d.id-110], rect{r.left, r.top + v(39), r.right, r.bottom - v(3)}, p.fg, true)
-	case 115, 116, 117:
-		names := []string{"Тёмная тема", "Сворачивать в трей", "Автоподключение при запуске", "Запуск вместе с Windows"}
-		states := []bool{settings.Dark, settings.Tray, settings.AutoConnect, launchEnabled}
-		label(dc, names[d.id-114], rect{r.left + v(2), r.top, r.right - v(50), r.bottom}, c, false)
-		toggleDraw(dc, r.right-v(48), cy-v(13), states[d.id-114], d.state&4 != 0, hotControl == d.hwnd, p)
-		line(dc, p.line, 1, point{r.left, r.bottom - 1}, point{r.right, r.bottom - 1})
 	default:
-		names := map[uint32]string{102: "Проверить IP / DNS / IPv6", 103: "WebRTC / BitTorrent — браузер", 118: "Выйти из Rouge VPN", 122: "Снять блокировку", 121: "Обновить", 124: "Испытать Kill Switch", 127: "XHTTP: " + transportMode(settings.Transport) + "   ▾"}
 		surface := p.bg
 		if hotControl == d.hwnd && d.state&4 == 0 {
 			surface = hoverSurface(p)
 		}
-		shape(dc, rect{r.left + 1, r.top + 1, r.right - 1, r.bottom - 1}, p.line, surface, 1, false)
-		if d.id == 121 && release != nil {
-			names[121] = "Обновить до " + release.Name
+		chosen := (d.id == 113 && settings.Full) || (d.id == 126 && !settings.Full) ||
+			(d.id == 114 && settings.Dark) || (d.id == 115 && !settings.Dark)
+		stroke := p.line
+		if chosen || d.id == 102 || d.id == 121 || d.id == 122 {
+			stroke = p.accent
 		}
-		label(dc, names[d.id], r, c, true)
+		if chosen && d.state&4 == 0 {
+			c = p.accent
+		}
+		shape(dc, rect{r.left+1, r.top+1, r.right-1, r.bottom-1}, stroke, surface, 1, false)
+		if d.id == 113 || d.id == 126 {
+			first := "Все сайты"
+			if d.id == 126 {
+				first = "Зарубежные сайты"
+			}
+			label(dc, first, rect{r.left, cy-v(18), r.right, cy}, c, true)
+			label(dc, "через VPN", rect{r.left, cy, r.right, cy+v(18)}, c, true)
+		} else {
+			label(dc, currentButtonText(d.hwnd), r, c, true)
+		}
 	}
-	if keyboardFocus && d.id != 126 && d.state&0x10 != 0 && d.state&4 == 0 {
+	if keyboardFocus && d.state&0x10 != 0 && d.state&4 == 0 {
 		// Keep a subtle keyboard-only focus marker, never a mouse focus frame.
 		line(dc, p.muted, 2, point{r.left + v(4), r.top + v(9)}, point{r.left + v(4), r.bottom - v(9)})
 	}

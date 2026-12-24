@@ -30,6 +30,7 @@ ACT = PKG + "/com.v2ray.ang.ui.main.MainActivity"
 PROBE_PKG = "net.mariweb.vpn.ciprobe"
 PROBE = PROBE_PKG + "/.Probe"
 DEST = "rouge-ci.google.com"
+RU_DEST = "rouge-ci.test.ru"
 DEST_PORT = 18090
 BODY = b"rouge-emulator-local-only"
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,14 +56,30 @@ def assert_stage(name, condition):
     if not condition:
         raise AssertionError(name)
 
-def wait_ui(label, click=False, timeout=60):
+LABELS = {
+    "Подключить": ("Подключить", "Connect"),
+    "Отключить": ("Отключить", "Disconnect"),
+    "Настройки": ("Настройки", "Settings"),
+    "Закрыть настройки": ("Закрыть настройки", "Close settings"),
+    "Все сайты через VPN": ("Все сайты через VPN", "All sites via VPN"),
+    "Зарубежные сайты через VPN": ("Зарубежные сайты через VPN", "Foreign sites via VPN"),
+    "Светлая тема": ("Светлая тема", "Light theme"),
+    "Тёмная тема": ("Тёмная тема", "Dark theme"),
+    "Проверить подключение": ("Проверить подключение", "Check connection"),
+}
+
+def wait_ui(label, click=False, timeout=60, selected=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             adb("shell", "uiautomator", "dump", "/sdcard/rouge-ci.xml", timeout=15)
             tree = ET.fromstring(adb("shell", "cat", "/sdcard/rouge-ci.xml"))
             for node in tree.iter("node"):
-                if label in (node.get("text"), node.get("content-desc")):
+                if any(name in (node.get("text"), node.get("content-desc")) for name in LABELS.get(label, (label,))):
+                    if selected and node.get("selected") != "true":
+                        continue
+                    if click and node.get("enabled") != "true":
+                        continue
                     if click:
                         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
                         adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
@@ -212,7 +229,7 @@ class Fixture:
                                    "finalRules":[{"action":"allow","network":"tcp","ip":["127.0.0.1/32"],
                                                   "port":str(self.echo.server_port)},
                                                  {"action":"block","network":"tcp,udp"}]}}],
-                  "routing":{"rules":[{"type":"field","inboundTag":["fixture-vless"],"domain":["full:"+DEST],
+                  "routing":{"rules":[{"type":"field","inboundTag":["fixture-vless"],"domain":["full:"+DEST,"full:"+RU_DEST],
                                        "port":str(DEST_PORT),"outboundTag":"echo"}]}}
         path=BASE/"server.json"
         path.write_text(json.dumps(config))
@@ -286,13 +303,13 @@ def forwarded_socks():
     try: yield int(port)
     finally: adb("forward","--remove","tcp:"+port,check=False)
 
-def echo_request():
+def echo_request(destination=DEST):
     try:
         with forwarded_socks() as port:
             with socket.create_connection(("127.0.0.1",port),timeout=7) as conn:
                 conn.sendall(bytes.fromhex("050100"))
                 if read_exact(conn,2)!=bytes.fromhex("0500"):return False
-                host=DEST.encode()
+                host=destination.encode()
                 conn.sendall(bytes.fromhex("05010003")+bytes([len(host)])+host+struct.pack("!H",DEST_PORT))
                 response=read_exact(conn,4)
                 if response[:2]!=bytes.fromhex("0500"):return False
@@ -300,7 +317,7 @@ def echo_request():
                 if response[3]==3:size=read_exact(conn,1)[0]
                 if size is None:return False
                 read_exact(conn,size+2)
-                conn.sendall((f"GET /check HTTP/1.1\r\nHost: {DEST}:{DEST_PORT}\r\nConnection: close\r\n\r\n").encode())
+                conn.sendall((f"GET /check HTTP/1.1\r\nHost: {destination}:{DEST_PORT}\r\nConnection: close\r\n\r\n").encode())
                 reply=http.client.HTTPResponse(conn)
                 reply.begin()
                 try:return reply.status==200 and reply.read()==BODY
@@ -314,18 +331,18 @@ def access_since(fixture, offset):
         f.seek(offset)
         return f.read().decode(errors="replace")
 
-def verify_identity(fixture, stage, expected):
+def verify_identity(fixture, stage, expected, destination=DEST):
     offset=fixture.access.stat().st_size if fixture.access.exists() else 0
     received=False
     for _ in range(5):
-        if echo_request():
+        if echo_request(destination):
             received=True;break
         time.sleep(1)
     assert_stage(stage+"_echo_through_vless",received)
     identity=False
     for _ in range(10):
         lines=access_since(fixture,offset).splitlines()
-        identity=any(DEST in line and expected in line for line in lines)
+        identity=any(destination in line and expected in line for line in lines)
         if identity:break
         time.sleep(.5)
     assert_stage(stage+"_authenticated_identity",identity)
@@ -354,6 +371,32 @@ def main():
         verify_identity(fixture,"shared_install","legacy-fixture")
         disconnect_vpn()
         assert_stage("shared_disconnect",not probe())
+        # UI selections are persisted, not just visually swapped. The full mode must
+        # route a synthetic Russian domain through the same shared VLESS identity.
+        wait_ui("Настройки", click=True)
+        wait_ui("Все сайты через VPN", click=True)
+        wait_ui("Все сайты через VPN", selected=True)
+        wait_ui("Тёмная тема", click=True)
+        wait_ui("Тёмная тема", selected=True)
+        wait_ui("Закрыть настройки", click=True)
+        adb("shell", "am", "force-stop", PKG)
+        adb("shell", "am", "start", "-W", "-n", ACT)
+        wait_ui("Подключить")
+        wait_ui("Настройки", click=True)
+        wait_ui("Все сайты через VPN", selected=True)
+        wait_ui("Тёмная тема", selected=True)
+        assert_stage("mode_and_theme_persist_after_restart", True)
+        wait_ui("Закрыть настройки", click=True)
+        connect_vpn()
+        verify_identity(fixture, "full_mode_russian_site", "legacy-fixture", RU_DEST)
+        disconnect_vpn()
+        wait_ui("Настройки", click=True)
+        wait_ui("Зарубежные сайты через VPN", click=True)
+        wait_ui("Зарубежные сайты через VPN", selected=True)
+        wait_ui("Светлая тема", click=True)
+        wait_ui("Светлая тема", selected=True)
+        wait_ui("Закрыть настройки", click=True)
+        assert_stage("split_and_light_restored", True)
         # No clear/uninstall: an unmarked update must not silently change the cached key.
         install(BASE/"unmarked-update.apk")
         connect_vpn()

@@ -29,6 +29,21 @@ class ManagedProfilePolicyTest {
     }
 
     @Test
+    fun fullModeRoutesAllPublicTrafficAndDnsThroughProxyWithoutChangingIdentity() {
+        val raw = profile(personal)
+        val full = JsonParser.parseString(ManagedProfilePolicy.normalize(raw, full = true)).asJsonObject
+        assertEquals(listOf("proxy", "dns-out"), full.getAsJsonArray("outbounds").map { it.asJsonObject.get("tag").asString })
+        val rules = full.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertEquals(listOf("proxy", "dns-out", "proxy"), rules.map { it.asJsonObject.get("outboundTag").asString })
+        assertEquals("AsIs", full.getAsJsonObject("routing").get("domainStrategy").asString)
+        assertFalse(full.toString().contains("yandex"))
+        assertEquals(personal, ManagedProfilePolicy.identity(full.toString()))
+        assertEquals(full, JsonParser.parseString(ManagedProfilePolicy.normalize(full.toString(), full = true)))
+        assertEquals(JsonParser.parseString(ManagedProfilePolicy.normalize(raw)),
+            JsonParser.parseString(ManagedProfilePolicy.normalize(full.toString())))
+    }
+
+    @Test
     fun insecureTlsRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             ManagedProfilePolicy.normalize(source.replace("allowInsecure\":false", "allowInsecure\":true"))
