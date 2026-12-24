@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rouge-individual-emulator.yml'
       - 'scripts/rouge-individual-emulator.py'
+      - 'rouge-individual/server/personalize_android.py'
   workflow_dispatch:
     inputs:
       build_run:
@@ -52,7 +53,7 @@ jobs:
           print(run["head_sha"])
           PY
           sha="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["head_sha"])' "$RUNNER_TEMP/build-run.json")"
-          git diff --exit-code "$sha" HEAD -- V2rayNG AndroidLibXrayLite hev-socks5-tunnel compile-hevtun.sh scripts/install-geo-assets.sh rouge-individual/server/personalize_android.py
+          git diff --exit-code "$sha" HEAD -- V2rayNG AndroidLibXrayLite hev-socks5-tunnel compile-hevtun.sh scripts/install-geo-assets.sh
       - uses: actions/download-artifact@v4
         with:
           name: android-debug-no-vpn-credentials

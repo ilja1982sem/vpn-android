@@ -41,7 +41,7 @@ def run(args, data=None, timeout=90, check=True):
     if check and result.returncode:
         # Only disposable CI inputs are used. Do not dump app MMKV or profile contents.
         raise RuntimeError(f"{Path(str(args[0])).name} exit={result.returncode}: "
-                           + result.stderr.decode(errors="replace")[-1200:])
+                           + (result.stderr+result.stdout).decode(errors="replace")[-1200:])
     return (result.stdout + result.stderr).decode(errors="replace")
 
 def adb(*args, timeout=90, check=True):

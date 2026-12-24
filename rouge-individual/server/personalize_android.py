@@ -23,11 +23,27 @@ def rewrite(source,target,key):
             if re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',item.filename,re.I): continue
             dst.writestr(item,json.dumps(profile,separators=(',',':')).encode() if item.filename==ASSET else src.read(item))
         dst.writestr(MARKER,b'1\n')
+def verified_signer_digest(output):
+    # Build-tools <=36 report numbered signers; 37 reports each verified
+    # signature scheme separately. All schemes must use the same certificate.
+    # Do not silently accept rotated/multiple certificates or a source stamp.
+    fingerprints=set()
+    for line in output.splitlines():
+        if 'certificate SHA-256 digest:' not in line:
+            continue
+        if line.startswith('Source Stamp Signer'):
+            continue
+        match=re.fullmatch(
+            r'(?:Signer #\d+|V[1234](?:\.\d+)? Signer(?: #\d+)?):? certificate SHA-256 digest: ([0-9a-fA-F]{64})',
+            line.strip())
+        if not match:
+            raise ValueError('Unsupported APK signer certificate output: '+line.split('certificate SHA-256 digest:')[0][:100])
+        fingerprints.add(match.group(1).lower())
+    if len(fingerprints)!=1: raise ValueError('Expected one verified signer certificate across all schemes')
+    return fingerprints.pop()
 def cert(apk):
     output=subprocess.check_output(['apksigner','verify','--print-certs',str(apk)],text=True)
-    matches=re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)',output)
-    if len(matches)!=1: raise ValueError('Expected one verified signer')
-    return matches[0].lower()
+    return verified_signer_digest(output)
 def publish(template,output,key,keystore,alias):
     key=str(uuid.UUID(key))
     output=Path(output); output.parent.mkdir(parents=True,exist_ok=True)

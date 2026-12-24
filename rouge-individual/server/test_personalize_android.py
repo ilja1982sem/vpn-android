@@ -1,6 +1,6 @@
 import json, tempfile, unittest, uuid, zipfile
 from pathlib import Path
-from personalize_android import rewrite, ASSET, MARKER, CAPABLE
+from personalize_android import rewrite, ASSET, MARKER, CAPABLE, verified_signer_digest
 
 class Personalization(unittest.TestCase):
     def template(self, path, capable=True):
@@ -42,3 +42,18 @@ class Personalization(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d=Path(d); template=d/'template.apk'; self.template(template)
             with self.assertRaises(ValueError): rewrite(template,d/'personal.apk',str(uuid.UUID(int=0)))
+
+
+    def test_verified_certificate_formats(self):
+        a,b='a'*64,'b'*64
+        old=f'Signer #1 certificate SHA-256 digest: {a}'
+        new=f'V2 Signer: certificate SHA-256 digest: {a}\nV3.0 Signer: certificate SHA-256 digest: {a.upper()}'
+        stamp=f'Source Stamp Signer certificate SHA-256 digest: {b}'
+        self.assertEqual(verified_signer_digest(old),a)
+        self.assertEqual(verified_signer_digest(new+'\n'+stamp),a)
+        for ambiguous in ('',stamp,old+'\n'+f'Signer #2 certificate SHA-256 digest: {b}',
+                          new+'\n'+f'V3.1 Signer: certificate SHA-256 digest: {b}',
+                          f'Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: {b}',
+                          'Signer #1 certificate SHA-256 digest: abcd'):
+            with self.subTest(output=ambiguous), self.assertRaises(ValueError):
+                verified_signer_digest(ambiguous)
