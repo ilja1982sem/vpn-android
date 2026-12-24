@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,13 +24,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,6 +44,7 @@ import com.v2ray.ang.R
 private val Rouge = Color(0xFFC81D38)
 private val ConnectedGreen = Color(0xFF21774E)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: () -> Unit) {
     val state by mainViewModel.uiState.collectAsStateWithLifecycle()
@@ -76,7 +81,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(background).safeDrawingPadding()
+        modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.background(background).safeDrawingPadding()
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -90,10 +95,11 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                     Text("×", color = foreground, style = MaterialTheme.typography.headlineSmall)
                 }
             } else {
+                val open = stringResource(R.string.title_settings)
                 IconButton(onClick = { settingsOpen = true }, modifier = Modifier.align(Alignment.CenterEnd)
-                    .testTag("rouge_settings")) {
+                    .semantics { contentDescription = open }.testTag("rouge_settings")) {
                     Icon(painterResource(R.drawable.ic_more_vert_24dp),
-                        contentDescription = stringResource(R.string.title_settings), tint = foreground)
+                        contentDescription = null, tint = foreground)
                 }
             }
         }
@@ -104,7 +110,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val modeEnabled = settings.modeEnabled(state.isRunning, preparing)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RougeChoice(stringResource(R.string.rouge_all_sites), settings.full, modeEnabled,
                         foreground, accent, line, Modifier.weight(1f).testTag("rouge_full")) {
                         mainViewModel.onAction(MainAction.RougeMode(true))
@@ -114,7 +120,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                         mainViewModel.onAction(MainAction.RougeMode(false))
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RougeChoice(stringResource(R.string.rouge_light), !dark, settings.themeEnabled,
                         foreground, accent, line, Modifier.weight(1f).testTag("rouge_light")) {
                         mainViewModel.onAction(MainAction.RougeTheme(false))
@@ -201,16 +207,32 @@ private fun RougeChoice(label: String, chosen: Boolean?, enabled: Boolean,
                         foreground: Color, accent: Color, line: Color, modifier: Modifier,
                         onClick: () -> Unit) {
     val borderColor = if (chosen == false) line else accent
-    OutlinedButton(
-        onClick = onClick, enabled = enabled,
-        modifier = modifier.heightIn(min = 60.dp).then(
-            if (chosen != null) Modifier.semantics { selected = chosen } else Modifier
-        ),
-        shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, borderColor),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = if (chosen == true) accent else foreground,
-            disabledContentColor = (if (chosen == true) accent else foreground).copy(alpha = 0.6f)),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-    ) {
-        Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+    val shape = RoundedCornerShape(8.dp)
+    if (chosen != null) {
+        // Mutually exclusive choices have real radio-selection semantics, without
+        // requiring a visible radio icon. Android accessibility and UIAutomator
+        // can inspect their checked/selected state on the same clickable node.
+        Box(
+            modifier = modifier.heightIn(min = 60.dp)
+                .border(1.dp, borderColor, shape)
+                .selectable(selected = chosen, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val color = if (chosen) accent else foreground
+            Text(label, color = if (enabled) color else color.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick, enabled = enabled,
+            modifier = modifier.heightIn(min = 60.dp),
+            shape = shape, border = BorderStroke(1.dp, borderColor),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground,
+                disabledContentColor = foreground.copy(alpha = 0.6f)),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }

@@ -68,26 +68,59 @@ LABELS = {
     "Проверить подключение": ("Проверить подключение", "Check connection"),
 }
 
+TAGS = {
+    "Подключить": "vpn_toggle", "Отключить": "vpn_toggle",
+    "Настройки": "rouge_settings", "Закрыть настройки": "rouge_close",
+    "Все сайты через VPN": "rouge_full", "Зарубежные сайты через VPN": "rouge_split",
+    "Светлая тема": "rouge_light", "Тёмная тема": "rouge_dark",
+    "Проверить подключение": "rouge_check",
+}
+
 def wait_ui(label, click=False, timeout=60, selected=False):
     deadline = time.monotonic() + timeout
+    last_nodes = []
+    names = LABELS.get(label, (label,))
+    def normalized(value):
+        return " ".join((value or "").split())
     while time.monotonic() < deadline:
         try:
             adb("shell", "uiautomator", "dump", "/sdcard/rouge-ci.xml", timeout=15)
             tree = ET.fromstring(adb("shell", "cat", "/sdcard/rouge-ci.xml"))
-            for node in tree.iter("node"):
-                if any(name in (node.get("text"), node.get("content-desc")) for name in LABELS.get(label, (label,))):
-                    if selected and node.get("selected") != "true":
+            nodes = list(tree.iter("node"))
+            last_nodes = [{k: n.get(k) for k in ("resource-id", "text", "content-desc",
+                           "enabled", "clickable", "selected", "checked")}
+                          for n in nodes if n.get("package") == PKG and
+                          (n.get("resource-id") or n.get("text") or n.get("content-desc"))]
+            for node in nodes:
+                if node.get("package") != PKG:
+                    continue
+                tag = node.get("resource-id", "").rsplit("/", 1)[-1]
+                text_match = any(normalized(n.get(field)) in names
+                                 for n in node.iter("node") for field in ("text", "content-desc"))
+                # The toggle shares a test tag between connect and disconnect, so
+                # always check the actual label when asserting its current state.
+                if label in ("Подключить", "Отключить"):
+                    if not text_match or (tag != TAGS[label] and node.get("clickable") != "true"):
                         continue
-                    if click and node.get("enabled") != "true":
-                        continue
-                    if click:
-                        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-                        adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
-                    return
+                elif tag != TAGS.get(label) and not (node.get("clickable") == "true" and text_match):
+                    continue
+                if selected and node.get("selected") != "true" and node.get("checked") != "true":
+                    continue
+                if click and (node.get("enabled") != "true" or node.get("clickable") != "true"):
+                    continue
+                if click:
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+                    adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    report("ui_action", label=label)
+                elif selected:
+                    report("ui_selected", label=label)
+                return
         except (RuntimeError, subprocess.TimeoutExpired, ET.ParseError):
             pass
         time.sleep(1)
-    raise RuntimeError("UI state missing: " + label)
+    # Synthetic test UI only; never dump the profile or MMKV.
+    report("ui_missing", label=label, click=click, selected=selected, nodes=last_nodes[:35])
+    raise RuntimeError(f"UI state missing: {label} (click={click}, selected={selected})")
 
 def keystore(path, alias):
     run(["keytool", "-genkeypair", "-keystore", path, "-storepass", "android",
