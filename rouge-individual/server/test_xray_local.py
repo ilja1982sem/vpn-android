@@ -53,7 +53,16 @@ class LoopbackXray(unittest.TestCase):
             'inbounds': [{'tag': 'vpn', 'listen': '127.0.0.1', 'port': self.vpn_port,
                           'protocol': 'vless', 'settings': {'decryption': 'none',
                           'clients': [{'id': self.shared, 'email': 'legacy'}]}}],
-            'outbounds': [{'protocol': 'freedom', 'tag': 'direct'}]
+            # The pinned Xray release blocks private destinations for VLESS
+            # by default. Allow ONLY the ephemeral test target and block all
+            # other destinations. This fixture is never deployed or published.
+            'outbounds': [{'protocol': 'freedom', 'tag': 'direct', 'settings': {
+                'finalRules': [
+                    {'action': 'allow', 'network': 'tcp', 'ip': ['127.0.0.1/32'],
+                     'port': str(self.target.server_port)},
+                    {'action': 'block', 'network': 'tcp,udp'}
+                ]
+            }}]
         }
 
     @contextlib.contextmanager
