@@ -128,12 +128,12 @@ class LoopbackXray(unittest.TestCase):
                     self.read_exact(conn, size + 2)
                     conn.sendall((f'GET /check HTTP/1.1\r\nHost: 127.0.0.1:{self.target.server_port}'
                                   '\r\nConnection: close\r\n\r\n').encode())
-                    http = http.client.HTTPResponse(conn)
-                    http.begin()
+                    reply = http.client.HTTPResponse(conn)
+                    reply.begin()
                     try:
-                        return http.status == 200 and http.read() == b'local-acceptance'
+                        return reply.status == 200 and reply.read() == b'local-acceptance'
                     finally:
-                        http.close()
+                        reply.close()
         except (OSError, EOFError, http.client.HTTPException) as error:
             if expected:
                 print('Synthetic loopback handshake failed:', type(error).__name__, str(error))
