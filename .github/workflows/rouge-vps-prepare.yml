@@ -1,0 +1,87 @@
+name: Rouge VPS inactive preparation
+
+on:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths: ['.github/workflows/rouge-vps-prepare.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rouge-vps-prepare
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/gpt/individual-vpn-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4fd5e30db8fafb6916ab42da300f2f066fd756fb
+          persist-credentials: false
+      - name: Assemble exactly the approved installation bundle
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib
+          root = pathlib.Path('rouge-individual/server')
+          files = ["registry.py","activation.py","gateway.py","deploy.py","xray_sync.py","stats.py","personalize_android.py","install-services.sh","nginx-locations.conf","systemd/rouge-gateway.service","systemd/rouge-stats.service","systemd/rouge-stats.timer","test_activation.py","test_deploy.py","test_gateway.py","test_lifetime.py","test_personalize_android.py","test_registry.py","test_stats.py","test_xray_sync.py"]
+          data = json.dumps({n: base64.b64encode((root/n).read_bytes()).decode('ascii')
+                             for n in files}, sort_keys=True, separators=(',', ':')).encode('ascii')
+          assert hashlib.sha256(data).hexdigest() == 'b88d49c89d9a7afdef2cd8494d999545c95fe6f2747e46f756e216767ef9289f'
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'rouge-prepare.json').write_bytes(data)
+          PY
+      - name: Validate live configuration offline and install inactive services
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_PORT SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing environment secret: $name"
+              exit 1
+            fi
+          done
+          [[ "$SSH_HOST" == '5.10.223.24' && "$SSH_PORT" == '22' && "$SSH_USER" == 'rouge-deploy' ]]
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$work/known_hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          chmod 600 "$work/key" "$work/known_hosts"
+          opts=(-F /dev/null -T -p "$SSH_PORT" -i "$work/key"
+            -o BatchMode=yes -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519
+            -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=10 -o ConnectionAttempts=1
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+            -o ClearAllForwardings=yes -o LogLevel=ERROR)
+          echo "Waiting for the root-owned inactive installation gate (up to 120 seconds)"
+          ready=false
+          deadline=$((SECONDS + 120))
+          while (( SECONDS < deadline )); do
+            response="$(timeout 15s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-ready-v1 </dev/null 2>/dev/null || true)"
+            if [[ "$response" == 'ROUGE_PREPARE_READY' ]]; then
+              ready=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            echo "::error::Preparation gate not installed yet; retry this job after setup"
+            exit 1
+          fi
+          timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-v1 \
+            < "$RUNNER_TEMP/rouge-prepare.json" | tee "$work/output"
+          grep -qx 'ROUGE_PREPARE_PASS' "$work/output"
+          echo "PASS: real config validated offline, new services inactive, existing Xray unchanged."
