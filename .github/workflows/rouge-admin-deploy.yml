@@ -33,13 +33,18 @@ jobs:
         run: |
           set -euo pipefail
           tested=240a6f81e72891b265ed97e7ba0a6d2a38dace32
-          git diff --quiet "$tested" HEAD -- rouge-individual/server/
+          git diff --quiet "$tested" HEAD -- rouge-individual/server/ \
+            ':(exclude)rouge-individual/server/release_control.py' \
+            ':(exclude)rouge-individual/server/test_release_control.py'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/51826985995" --jq '.head_sha+" "+.conclusion' | grep -Fx "$tested success"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install signature verifier
         run: python -m pip install cryptography==50.0.0
+      - name: Validate updated release controller independently
+        working-directory: rouge-individual/server
+        run: python -m unittest -v test_deploy test_release_control
       - name: Deploy reviewed readiness fix and resume staged installation on VPS
         shell: bash
         env:

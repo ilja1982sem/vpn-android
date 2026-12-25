@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Restricted root release controller. No arbitrary commands, paths or source uploads."""
 import base64, fcntl, hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, sys
-import tempfile, time, urllib.request, uuid, zipfile, socket, traceback
+import tempfile, time, urllib.error, urllib.request, uuid, zipfile, socket, traceback
 from pathlib import Path
 
 BASE=Path('/var/lib/rouge-release')
@@ -147,14 +147,57 @@ def web_permissions(directory):
     for p in (directory,*directory.rglob('*')):
         os.chown(p,0,gid); os.chmod(p,0o750 if p.is_dir() else 0o640)
 
+class DownloadHealthError(RuntimeError):
+    def __init__(self, phase, detail):
+        self.phase=phase
+        self.detail=detail
+        super().__init__(phase+' '+detail)
+
 def verify_health(token,identifier,key):
     from personalize_android import update_url
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for path in ('/install/'+token+'/android','/install/'+token+'/windows'):
-        with opener.open(urllib.request.Request(ORIGIN+path,method='HEAD'),timeout=15) as result:
-            if result.status!=200 or int(result.headers.get('Content-Length','0'))<=0: raise RuntimeError('Personal download not available')
-    with opener.open(update_url(identifier,key),timeout=15) as result:
-        if result.status!=200 or json.load(result)['versionCode']<=0: raise RuntimeError('Personal update manifest not served')
+    def check(phase,url,method,valid):
+        try:
+            with opener.open(urllib.request.Request(url,method=method),timeout=10) as result:
+                if result.status!=200:
+                    raise DownloadHealthError(phase,'HTTP_'+str(result.status))
+                if not valid(result):
+                    raise DownloadHealthError(phase,'INVALID_RESPONSE')
+        except urllib.error.HTTPError as error:
+            raise DownloadHealthError(phase,'HTTP_'+str(error.code)) from None
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise DownloadHealthError(phase,type(error).__name__) from None
+    for platform,filename in (('android',f'android-{identifier}.apk'),('windows','windows.exe')):
+        path='/install/'+token+'/'+platform
+        check('gateway_'+platform,'http://127.0.0.1:18765'+path,'HEAD',
+              lambda r: r.headers.get('X-Accel-Redirect')=='/_rouge_private_files/'+filename)
+        check('https_'+platform,ORIGIN+path,'HEAD',
+              lambda r: int(r.headers.get('Content-Length','0'))>0)
+    check('https_android_update',update_url(identifier,key),'GET',
+          lambda r: json.load(r)['versionCode']>0)
+
+def wait_for_download_health(users,timeout=45):
+    # systemd Type=simple and nginx reload can return before the listener or
+    # replacement workers are ready. Keep issuance closed on persistent errors.
+    deadline=time.monotonic()+timeout
+    previous=None
+    while True:
+        try:
+            for identifier,token,key in users:
+                verify_health(token,identifier,key)
+            print('ROUGE_PERSONAL_DOWNLOADS_PASS',flush=True)
+            return
+        except DownloadHealthError as error:
+            current=(error.phase,error.detail)
+            if current!=previous:
+                # The phase and status are deliberately independent of the URL/token.
+                print('ROUGE_DOWNLOAD_HEALTH_WAIT',*current,flush=True)
+                previous=current
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                print('ROUGE_DOWNLOAD_HEALTH_FAILED',*current,flush=True)
+                raise
+            time.sleep(min(1,remaining))
 
 def live_probe(identity):
     """Actual TLS/XHTTP tunnel; never print config, UUID or proxy credentials."""
@@ -262,7 +305,7 @@ def activate():
                 if item.is_file(): os.chown(item,account.pw_uid,account.pw_gid)
             run(['systemctl','start','rouge-gateway.service'])
             run(['systemctl','reload','nginx']);nginx_reloaded=True
-            for identifier,token,key in users: verify_health(token,identifier,key)
+            wait_for_download_health(users)
             run(['systemctl','enable','--now','rouge-gateway.service','rouge-stats.timer'])
             links=''.join(f'Пилот {i}:\nAndroid: {ORIGIN}/install/{t}/android\nWindows: {ORIGIN}/install/{t}/windows\n\n' for i,t,k in users)
             write_private(Path('/root/rouge-pilot-links.txt'),links.encode())

@@ -9,7 +9,7 @@ SDK=Path('/opt/rouge-android-sdk/build-tools/37.0.0')
 ROOT_URL='https://raw.githubusercontent.com/ilja1982sem/vpn-android/'
 # Filled from the exact reviewed sources, not from data supplied by a remote caller.
 FILES = {
-    'rouge-individual/server/test_release_control.py': 'b6e063ef94222c686fd6851dfa8459979164e1c885ea657a711a6c9c4242c9be',
+    'rouge-individual/server/test_release_control.py': 'e896c694ba9d0003a13bae127944e01683b61b1e34a8e3d6792f61bb8debc110',
     'rouge-individual/server/registry.py': '8f573b9caa59686502281deca3417a7b6befb57c0251e89e9d721218aae9789a',
     'rouge-individual/server/activation.py': '483241f29645f0e19f81795b72b0ca1d9f1c7a39af5a9f2d3c1328f0751693d2',
     'rouge-individual/server/gateway.py': '74865c1382ec3172835cd89839b51bb388eb086816f22f449444d1b6519aec24',
@@ -18,7 +18,7 @@ FILES = {
     'rouge-individual/server/stats.py': '7a0ef02ab1e6b718da00d5493a75e67363646784d75dc2c6af657f96c2652189',
     'rouge-individual/server/personalize_android.py': 'aa8e860f91f1807a71875eb213d5d792bea3926e48490ba9bc5d7c3d53d295a3',
     'rouge-individual/server/nginx-locations.conf': '8bffe6e36d205fe7e21e8e8aa3b384b380b965a6855ad537d6b3ca97b25dda13',
-    'rouge-individual/server/release_control.py': '7b42c97019d5765435872003852eb71ba66f1b52460c62d0d145d143aa6136a2',
+    'rouge-individual/server/release_control.py': '48f9bc1390237db67b216127995784778b8062ed40fdada99d8ae345454a6e7b',
     'rouge-individual/server/test_activation.py': 'f826bdc21a726c44de729d504b0c5621d3336d2ff9419590f431822821147b92',
     'rouge-individual/server/test_deploy.py': '1b6672fd43acb06440677dc000a31aea7fba28474108432fa378dec476511519',
     'rouge-individual/server/test_gateway.py': 'b81369dda0482781a86b980fb84b2e2e392281e43da7dfa6f11a7c12864ee068',

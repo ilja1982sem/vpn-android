@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import tempfile
+import urllib.error
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,3 +56,31 @@ class ReleaseControlTests(unittest.TestCase):
                 self.assertEqual((target/'Rouge-VPN-Setup-308-x64.exe').read_bytes(),installer)
                 message=f"RougeVPN-Individual-Windows-v1\n308\n0.3.8\n{len(installer)}\n{manifest['sha256']}\n".encode()
                 key.public_key().verify(base64.b64decode(manifest['signature']),message)
+
+
+    def test_wait_for_nginx_reload_and_gateway_start(self):
+        users=[(1,'synthetic-token','synthetic-key')]
+        with patch.object(rc,'verify_health',side_effect=[
+                rc.DownloadHealthError('gateway_android','URLError'),
+                rc.DownloadHealthError('https_android','HTTP_404'),
+                None]) as verify, patch.object(rc.time,'sleep') as sleep:
+            rc.wait_for_download_health(users)
+            self.assertEqual(verify.call_count,3)
+            self.assertEqual(sleep.call_count,2)
+
+    def test_persistent_download_error_never_accepts_deployment(self):
+        users=[(1,'synthetic-token','synthetic-key')]
+        with patch.object(rc,'verify_health',side_effect=rc.DownloadHealthError('https_android','HTTP_403')), \
+                patch.object(rc.time,'monotonic',side_effect=[0,46]), patch.object(rc.time,'sleep'):
+            with self.assertRaises(rc.DownloadHealthError):
+                rc.wait_for_download_health(users)
+
+    def test_health_reports_status_without_exposing_download_token(self):
+        error=urllib.error.HTTPError('http://127.0.0.1:18765/install/synthetic-token/android',503,'Unavailable',{},None)
+        opener=SimpleNamespace(open=lambda *a,**kw: (_ for _ in ()).throw(error))
+        with patch.object(rc.urllib.request,'build_opener',return_value=opener):
+            with self.assertRaises(rc.DownloadHealthError) as caught:
+                rc.verify_health('synthetic-token',1,'synthetic-key')
+            self.assertEqual(caught.exception.phase,'gateway_android')
+            self.assertEqual(caught.exception.detail,'HTTP_503')
+            self.assertNotIn('synthetic-token',str(caught.exception))
