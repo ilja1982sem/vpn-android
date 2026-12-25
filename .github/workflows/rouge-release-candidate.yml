@@ -226,7 +226,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Run existing Windows tests with synthetic profile
+      - name: Run native Windows shutdown and UI tests with synthetic profile
         working-directory: rouge-individual/win
         shell: pwsh
         run: |

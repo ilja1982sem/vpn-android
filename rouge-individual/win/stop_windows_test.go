@@ -29,8 +29,8 @@ func TestStopCoreFixture(t *testing.T) {
 	case "helper":
 		pid,err:=strconv.ParseUint(os.Getenv("ROUGE_STOP_PID"),10,32)
 		if err!=nil { t.Fatal(err) }
-		if signalCoreConsole(uintptr(pid),os.Getenv("ROUGE_STOP_IMAGE")+".unexpected") { t.Fatal("wrong process image accepted") }
-		if !signalCoreConsole(uintptr(pid),os.Getenv("ROUGE_STOP_IMAGE")) { t.Fatal("isolated graceful stop failed") }
+		if signalCoreConsole(uintptr(pid),os.Getenv("ROUGE_STOP_IMAGE")+".unexpected")==nil { t.Fatal("wrong process image accepted") }
+		if err:=signalCoreConsole(uintptr(pid),os.Getenv("ROUGE_STOP_IMAGE")); err!=nil { t.Fatalf("isolated graceful stop failed: %v",err) }
 	}
 }
 

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,35 +22,46 @@ func stopCoreHelper(args []string) int {
 	pid, err := strconv.ParseUint(args[2], 10, 32)
 	if err != nil || pid == 0 { return 2 }
 	expected := filepath.Join(os.Getenv("ProgramFiles"), "Rouge VPN", "core-"+coreVersion, "xray.exe")
-	if signalCoreConsole(uintptr(pid), expected) { return 0 }
+	if signalCoreConsole(uintptr(pid), expected) == nil { return 0 }
 	return 1
 }
 
-func signalCoreConsole(pid uintptr, expected string) bool {
+func signalCoreConsole(pid uintptr, expected string) error {
 	// Hold a process handle throughout the operation to prevent PID reuse.
-	process := call(k, "OpenProcess", 0x101000, 0, pid) // QUERY_LIMITED_INFORMATION | SYNCHRONIZE
-	if process == 0 { return false }
+	process, _, er := k.NewProc("OpenProcess").Call(0x101000, 0, pid) // QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+	if process == 0 { return fmt.Errorf("OpenProcess: %v", er) }
 	defer call(k, "CloseHandle", process)
 	var image [32768]uint16
 	size := uint32(len(image))
-	if call(k,"QueryFullProcessImageNameW",process,0,uintptr(unsafe.Pointer(&image[0])),uintptr(unsafe.Pointer(&size)))==0 ||
-		!strings.EqualFold(filepath.Clean(syscall.UTF16ToString(image[:size])), filepath.Clean(expected)) {
-		return false
+	ok, _, er := k.NewProc("QueryFullProcessImageNameW").Call(process,0,uintptr(unsafe.Pointer(&image[0])),uintptr(unsafe.Pointer(&size)))
+	if ok == 0 { return fmt.Errorf("QueryFullProcessImageNameW: %v", er) }
+	actual := syscall.UTF16ToString(image[:size])
+	if !strings.EqualFold(filepath.Clean(actual), filepath.Clean(expected)) {
+		a, ae := os.Stat(actual); b, be := os.Stat(expected)
+		if ae != nil || be != nil || !os.SameFile(a,b) { return fmt.Errorf("Unexpected core executable") }
 	}
-	if call(k, "WaitForSingleObject", process, 0) == 0 { return true }
-	if call(k, "AttachConsole", pid) == 0 { return false }
+	if call(k, "WaitForSingleObject", process, 0) == 0 { return nil }
+	// A console-subsystem test helper, unlike the GUI executable, can inherit a
+	// console even when launched hidden. Detach first, only inside the helper.
+	call(k,"FreeConsole")
+	ok, _, er = k.NewProc("AttachConsole").Call(pid)
+	if ok==0 { return fmt.Errorf("AttachConsole: %v",er) }
 	defer call(k, "FreeConsole")
 	// AttachConsole resets the handler table. Never broadcast until the helper
 	// ignores Ctrl+C, and only if the console really contains our two processes.
-	if call(k,"SetConsoleCtrlHandler",0,1)==0 { return false }
+	ok, _, er = k.NewProc("SetConsoleCtrlHandler").Call(0,1)
+	if ok==0 { return fmt.Errorf("SetConsoleCtrlHandler: %v",er) }
 	var ids [8]uint32
-	if count:=call(k,"GetConsoleProcessList",uintptr(unsafe.Pointer(&ids[0])),uintptr(len(ids))); count!=2 ||
+	count, _, er := k.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&ids[0])),uintptr(len(ids)))
+	if count!=2 ||
 		!((ids[0]==uint32(pid)&&ids[1]==uint32(os.Getpid()))||(ids[1]==uint32(pid)&&ids[0]==uint32(os.Getpid()))) {
-		return false
+		return fmt.Errorf("Expected isolated core console, got %d processes (%v)",count,er)
 	}
-	if call(k,"GenerateConsoleCtrlEvent",0,0)==0 { return false }
+	ok, _, er = k.NewProc("GenerateConsoleCtrlEvent").Call(0,0)
+	if ok==0 { return fmt.Errorf("GenerateConsoleCtrlEvent: %v",er) }
 	// Keep the helper attached and ignoring Ctrl+C until the core has exited.
-	return call(k,"WaitForSingleObject",process,4000)==0
+	if result:=call(k,"WaitForSingleObject",process,4000); result!=0 { return fmt.Errorf("Core wait: %d",result) }
+	return nil
 }
 
 func stopProcess(p *exec.Cmd, d chan struct{}) {
