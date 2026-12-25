@@ -15,13 +15,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      reuse: ${{ steps.verify.outputs.reuse }}
+      tested_commit: ${{ steps.verify.outputs.tested_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the previously tested source is identical except this workflow
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=ca79aefda0f8b19ea2b2d16dd2667ef61b036ce5
+          if git diff --quiet "$previous" HEAD -- . ':(exclude).github/workflows/rouge-release-candidate.yml'; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806551" --jq '.head_sha+" "+.conclusion' | grep -Fx "$previous success"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571" --jq '.head_sha' | grep -Fx "$previous"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571/jobs" --jq '.jobs[] | select(.name=="android" and .conclusion=="success") | .name' | grep -Fx android
+            echo "tested_commit=$previous" >> "$GITHUB_OUTPUT"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571/artifacts" --jq '.artifacts[] | select(.name=="android-2.3.18-unsigned-no-vpn-credentials" and .expired==false) | .name' | grep -Fx android-2.3.18-unsigned-no-vpn-credentials; then
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              echo "Prior Android artifact and independent checks verified against identical source."
+            else
+              echo "reuse=false" >> "$GITHUB_OUTPUT"
+              echo "Prior artifact expired; rebuild the same verified source."
+            fi
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
   keys:
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 20
-    outputs:
-      public_key: ${{ steps.keys.outputs.public_key }}
-      channel: ${{ steps.keys.outputs.channel }}
     steps:
       - name: Read public signing metadata from root-owned VPS signer
         id: keys
@@ -60,35 +93,55 @@ jobs:
           p=json.load(open(sys.argv[1]))
           assert set(p)=={"windowsPublicKey","windowsChannel"}
           assert all(re.fullmatch("[a-f0-9]{64}",v) for v in p.values())
-          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
-              print("public_key="+p["windowsPublicKey"],file=out)
-              print("channel="+p["windowsChannel"],file=out)
+          # These two values are distributed in every Windows binary. They are
+          # public verification metadata, never a signing key or VPN credential.
+          with open(os.path.join(os.environ["RUNNER_TEMP"],"rouge-public-metadata.json"),"w") as out:
+              json.dump(p,out,separators=(",",":"))
           print("Persistent server signer is ready; only public metadata received")
           PYKEYS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rouge-windows-public-verification-metadata
+          path: ${{ runner.temp }}/rouge-public-metadata.json
+          if-no-files-found: error
+          retention-days: 1
 
   android:
+    needs: source
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - uses: actions/download-artifact@v4
+        if: needs.source.outputs.reuse == 'true'
+        with:
+          name: android-2.3.18-unsigned-no-vpn-credentials
+          path: V2rayNG/app/build/outputs/apk/playstore/release
+          run-id: 51812806571
+          github-token: ${{ github.token }}
       - uses: actions/checkout@v4
+        if: needs.source.outputs.reuse != 'true'
         with:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6.1.0
+        if: needs.source.outputs.reuse != 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v4
+        if: needs.source.outputs.reuse != 'true'
         with:
           log-accepted-android-sdk-licenses: false
           cmdline-tools-version: '14742923'
           packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
       - uses: actions/setup-go@v5
+        if: needs.source.outputs.reuse != 'true'
         with:
           go-version-file: AndroidLibXrayLite/go.mod
           cache: false
       - name: Build exact checked-out native submodules
+        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -108,8 +161,10 @@ jobs:
           go mod download
           gomobile bind -v -target=android -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../V2rayNG/app/libs/libv2ray.aar ./
       - name: Bundle geo databases
+        if: needs.source.outputs.reuse != 'true'
         run: bash scripts/install-geo-assets.sh
       - name: Prepare credential-free release transport template
+        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -128,9 +183,11 @@ jobs:
           (assets/"managed-profile.json").write_text(json.dumps(profile, separators=(",",":")))
           PY
       - name: Build unsigned production-mode APK templates
+        if: needs.source.outputs.reuse != 'true'
         working-directory: V2rayNG
         run: bash gradlew :app:assemblePlaystoreRelease --no-daemon
       - name: Validate release packaging and disposable signing/personalization
+        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -216,13 +273,18 @@ jobs:
           if ($LASTEXITCODE) { throw 'GUI build failed' }
           go test -count=1 -v ./...
           if ($LASTEXITCODE) { throw 'Windows tests failed' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: rouge-windows-public-verification-metadata
+          path: ${{ runner.temp }}/rouge-public
       - name: Package actual transport and independent signed update channel
         working-directory: rouge-individual/win
         shell: pwsh
-        env:
-          UPDATE_KEY: ${{ needs.keys.outputs.public_key }}
-          UPDATE_CHANNEL: ${{ needs.keys.outputs.channel }}
         run: |
+          $metadata = Get-Content (Join-Path $env:RUNNER_TEMP 'rouge-public/rouge-public-metadata.json') -Raw | ConvertFrom-Json
+          if (@($metadata.PSObject.Properties).Count -ne 2) { throw 'Unexpected public metadata fields' }
+          $env:UPDATE_KEY = $metadata.windowsPublicKey
+          $env:UPDATE_CHANNEL = $metadata.windowsChannel
           $ErrorActionPreference = 'Stop'
           $profile = Get-Content profile.json -Raw | ConvertFrom-Json
           $server = $profile.outbounds[0].settings.vnext[0]
@@ -248,19 +310,21 @@ jobs:
 
 
   pilot:
-    needs: [android, windows, keys]
+    needs: [android, windows, keys, source]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: production
     steps:
-      - name: Wait for all independent candidate checks on the same commit
+      - name: Wait for independent tests on the verified source commit
         env:
           GH_TOKEN: ${{ github.token }}
+          TESTED_COMMIT: ${{ needs.source.outputs.tested_commit }}
         run: |
           set -euo pipefail
+          [[ "$TESTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
           deadline=$((SECONDS + 2200))
           while (( SECONDS < deadline )); do
-            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .status+":" + (.conclusion // "")' | head -1)"
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$TESTED_COMMIT&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .status+":" + (.conclusion // "")' | head -1)"
             if [[ "$result" == "completed:success" ]]; then
               echo "All independent candidate checks passed"
               break
