@@ -71,6 +71,17 @@ def main():
     if command == "rouge-stage-v1":
         stage()
         return 0
+    if command == "rouge-prepare-ready-v1":
+        helper = "/usr/local/sbin/rouge-install-inactive"
+        if os.access(helper, os.X_OK) and subprocess.run(
+                ["/usr/bin/sudo", "-n", "-l", helper],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            print("ROUGE_PREPARE_READY")
+            return 0
+        return 1
+    if command == "rouge-prepare-v1":
+        # Only the root-owned, digest-pinned first-install helper may use sudo.
+        return subprocess.call(["/usr/bin/sudo", "-n", "/usr/local/sbin/rouge-install-inactive"])
     print("Command not allowed", file=sys.stderr)
     return 1
 
