@@ -23,7 +23,7 @@ type preferences struct {
 var prefsPath string
 var scale = 96
 
-func px(v int) int { return v * scale / 96 }
+func px(v int) int { return (v * scale + 48) / 96 }
 func loadPrefs() {
 	if b, e := os.ReadFile(prefsPath); e == nil {
 		_ = json.Unmarshal(b, &settings)
@@ -89,7 +89,7 @@ func refreshUI() {
 	if navHome == 0 {
 		return
 	}
-	for _, h := range []uintptr{header, title, brandVPN, sub, connect, status, settingsNote, navSettings} {
+	for _, h := range []uintptr{header, title, sub, connect, status, settingsNote, navSettings} {
 		show(h, page == 0)
 	}
 	for _, h := range []uintptr{settingsTitle, navHome, toggle, modeLabel, lightThemeButton, themeButton, diagnostics} {
@@ -127,15 +127,15 @@ type drawItem struct {
 	r                            rect
 	data                         uintptr
 }
-type colors struct{ bg, fg, muted, line, accent, green uintptr }
+type colors struct{ bg, fg, muted, line, accent, green, selected uintptr }
 
 var darkBrush, lightBrush uintptr
 
 func palette() colors {
 	if settings.Dark {
-		return colors{0x001d1919, 0x00f5f4f4, 0x00b8b4b4, 0x00474141, 0x00381dc8, 0x0085bd43}
+		return colors{0x001d1919, 0x00f5f4f4, 0x00c5c2c2, 0x00817b7b, 0x00614ae0, 0x00afd772, 0x002d222c}
 	}
-	return colors{0x00f4f4f5, 0x00201c1c, 0x00676363, 0x00d6d1d1, 0x00381dc8, 0x005a8a25}
+	return colors{0x00f4f4f5, 0x00201c1c, 0x00676363, 0x007e7676, 0x00381dc8, 0x004e7721, 0x00e3e3fb}
 }
 func fill(dc uintptr, r rect, c uintptr) {
 	b := call(g, "CreateSolidBrush", c)
@@ -322,7 +322,7 @@ func drawButton(d *drawItem) {
 	v := func(n int) int32 { return int32(px(n)) }
 	switch d.id {
 	case 101:
-		bc := p.accent
+		bc := uintptr(0x00381dc8)
 		if connected {
 			bc = 0x004e7721
 		}
@@ -335,12 +335,20 @@ func drawButton(d *drawItem) {
 		vectorIcon(dc, cx, cy-v(17), px(49), white, 101)
 		label(dc, currentButtonText(d.hwnd), rect{r.left, cy+v(17), r.right, cy+v(50)}, white, true)
 	case 110:
-		line(dc, c, 2, point{cx-v(6), cy-v(6)}, point{cx+v(6), cy+v(6)})
-		line(dc, c, 2, point{cx+v(6), cy-v(6)}, point{cx-v(6), cy+v(6)})
+		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
+			x,y := (b.left+b.right)/2, (b.top+b.bottom)/2
+			z := v(6)*int32(n)
+			glyphLine(h, c, px(2)*n, point{x-z,y-z},point{x+z,y+z})
+			glyphLine(h, c, px(2)*n, point{x+z,y-z},point{x-z,y+z})
+		})
 	case 112:
-		for _, offset := range []int32{-v(6), 0, v(6)} {
-			shape(dc, rect{cx-v(2), cy+offset-v(2), cx+v(2), cy+offset+v(2)}, c, c, 1, true)
-		}
+		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
+			x,y := (b.left+b.right)/2, (b.top+b.bottom)/2
+			z := v(2)*int32(n)
+			for _, offset := range []int32{-v(6)*int32(n), 0, v(6)*int32(n)} {
+				glyphShape(h, rect{x-z,y+offset-z,x+z,y+offset+z},c,c,1,true,0)
+			}
+		})
 	default:
 		surface := p.bg
 		if hotControl == d.hwnd && d.state&4 == 0 {
@@ -352,10 +360,14 @@ func drawButton(d *drawItem) {
 		if chosen || d.id == 102 || d.id == 121 || d.id == 122 {
 			stroke = p.accent
 		}
-		if chosen && d.state&4 == 0 {
-			c = p.accent
-		}
-		shape(dc, rect{r.left+1, r.top+1, r.right-1, r.bottom-1}, stroke, surface, 1, false)
+		if chosen { surface = p.selected }
+		// Selection is conveyed by a high-contrast border and surface, not red text.
+		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
+			inset := int32(px(2)*n)
+			width := px(1)*n
+			if chosen { width = px(2)*n }
+			glyphShape(h, rect{b.left+inset,b.top+inset,b.right-inset,b.bottom-inset}, stroke,surface,width,false,px(14)*n)
+		})
 		if d.id == 113 || d.id == 126 {
 			first := "Все сайты"
 			if d.id == 126 {
@@ -431,24 +443,36 @@ func exitApp(h uintptr) {
 
 //go:embed rouge.ico
 var iconBytes []byte
-var appIcon uintptr
+// Cache icons at their actual shell/control size. Select the nearest source
+// at least as large as the destination instead of stretching the first entry.
+var appIcons = map[int]uintptr{}
 
-func loadIcon() uintptr {
-	if appIcon != 0 {
-		return appIcon
-	}
-	if len(iconBytes) > 22 {
-		size := int(binary.LittleEndian.Uint32(iconBytes[14:18]))
-		off := int(binary.LittleEndian.Uint32(iconBytes[18:22]))
-		if off >= 0 && size > 0 && off+size <= len(iconBytes) {
-			appIcon = call(u, "CreateIconFromResourceEx", uintptr(unsafe.Pointer(&iconBytes[off])), uintptr(size), 1, 0x00030000, 32, 32, 0)
+func loadIconAt(want int) uintptr {
+	if h := appIcons[want]; h != 0 { return h }
+	best, bestWidth := -1, 0
+	if len(iconBytes) >= 6 {
+		count := int(binary.LittleEndian.Uint16(iconBytes[4:6]))
+		for i:=0; i<count && 6+16*(i+1)<=len(iconBytes); i++ {
+			o:=6+16*i
+			width:=int(iconBytes[o]); if width==0 { width=256 }
+			if best<0 || (bestWidth<want && width>bestWidth) || (width>=want && bestWidth>=want && width<bestWidth) {
+				best,bestWidth=o,width
+			}
 		}
 	}
-	if appIcon == 0 {
-		appIcon = call(u, "LoadIconW", 0, 32512)
+	var h uintptr
+	if best>=0 {
+		size:=int(binary.LittleEndian.Uint32(iconBytes[best+8:best+12]))
+		off:=int(binary.LittleEndian.Uint32(iconBytes[best+12:best+16]))
+		if off>=0 && size>0 && off<=len(iconBytes) && size<=len(iconBytes)-off {
+			h=call(u,"CreateIconFromResourceEx",uintptr(unsafe.Pointer(&iconBytes[off])),uintptr(size),1,0x00030000,uintptr(want),uintptr(want),0)
+		}
 	}
-	return appIcon
+	if h==0 { h=call(u,"LoadIconW",0,32512) }
+	appIcons[want]=h
+	return h
 }
+func loadIcon() uintptr { return loadIconAt(px(16)) }
 
 var hotControl uintptr
 var keyboardFocus bool
@@ -551,38 +575,4 @@ func refreshDiagnosticScroll() {
 	call(u, "ShowScrollBar", output, 1, uintptr(visible))
 }
 
-var headerIcon uintptr
-
-func loadHeaderIcon() uintptr {
-	if headerIcon != 0 {
-		return headerIcon
-	}
-	// Use the largest ICO entry for a crisp DPI-scaled 40px header icon.
-	if len(iconBytes) > 6 {
-		count := int(binary.LittleEndian.Uint16(iconBytes[4:6]))
-		best := -1
-		bestWidth := 0
-		for i := 0; i < count && 6+16*(i+1) <= len(iconBytes); i++ {
-			o := 6 + 16*i
-			width := int(iconBytes[o])
-			if width == 0 {
-				width = 256
-			}
-			if width > bestWidth {
-				bestWidth = width
-				best = o
-			}
-		}
-		if best >= 0 {
-			size := int(binary.LittleEndian.Uint32(iconBytes[best+8 : best+12]))
-			off := int(binary.LittleEndian.Uint32(iconBytes[best+12 : best+16]))
-			if off >= 0 && size > 0 && off+size <= len(iconBytes) {
-				headerIcon = call(u, "CreateIconFromResourceEx", uintptr(unsafe.Pointer(&iconBytes[off])), uintptr(size), 1, 0x00030000, uintptr(px(40)), uintptr(px(40)), 0)
-			}
-		}
-	}
-	if headerIcon == 0 {
-		return loadIcon()
-	}
-	return headerIcon
-}
+func loadHeaderIcon() uintptr { return loadIconAt(px(40)) }

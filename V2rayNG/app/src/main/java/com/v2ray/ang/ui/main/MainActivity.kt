@@ -55,6 +55,8 @@ import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 
 class MainActivity : HelperBaseComponentActivity() {
 
@@ -104,7 +106,7 @@ class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
-        OneButtonScreen(mainViewModel = mainViewModel, preparing = preparingProfile, onToggle = ::handleFabAction)
+        OneButtonScreen(mainViewModel = mainViewModel, preparing = preparingProfile, stopping = stoppingProfile, onToggle = ::handleFabAction)
     }
 
     private fun shareToClipboard(guid: String): Boolean =
@@ -149,10 +151,20 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
+        if (preparingProfile || stoppingProfile) return
         if (mainViewModel.uiState.value.isRunning) {
-            LauncherManager.stopService(this)
+            stoppingProfile = true
+            lifecycleScope.launch {
+                try {
+                    LauncherManager.stopService(this@MainActivity)
+                    withTimeoutOrNull(15_000L) {
+                        mainViewModel.uiState.first { !it.isRunning }
+                    }
+                } finally {
+                    stoppingProfile = false
+                }
+            }
         } else {
-            if (preparingProfile) return
             preparingProfile = true
             lifecycleScope.launch {
                 try {
@@ -173,6 +185,7 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private var preparingProfile by mutableStateOf(false)
+    private var stoppingProfile by mutableStateOf(false)
 
     private fun requestServiceStart() {
         if (!SettingsManager.isVpnMode()) {

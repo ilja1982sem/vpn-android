@@ -315,7 +315,12 @@ def disconnect_vpn():
     wait_ui("Отключить", click=True)
     wait_ui("Подключить", timeout=75)
     for _ in range(10):
-        if not probe(): return
+        if not probe():
+            # No am start/relaunch: the original foreground UI must still
+            # offer Connect once independent VPN transport has disappeared.
+            wait_ui("Подключить", timeout=15)
+            assert_stage("disconnect_keeps_ui_open", True)
+            return
         time.sleep(1)
     raise AssertionError("VPN transport remains after disconnect")
 

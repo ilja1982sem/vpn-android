@@ -19,37 +19,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      reuse: ${{ steps.verify.outputs.reuse }}
       tested_commit: ${{ steps.verify.outputs.tested_commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the previously tested source is identical except this workflow
+      - name: Require independent tests on this exact source
         id: verify
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          previous=ca79aefda0f8b19ea2b2d16dd2667ef61b036ce5
-          if git diff --quiet "$previous" HEAD -- . ':(exclude).github/workflows/rouge-release-candidate.yml'; then
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806551" --jq '.head_sha+" "+.conclusion' | grep -Fx "$previous success"
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571" --jq '.head_sha' | grep -Fx "$previous"
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571/jobs" --jq '.jobs[] | select(.name=="android" and .conclusion=="success") | .name' | grep -Fx android
-            echo "tested_commit=$previous" >> "$GITHUB_OUTPUT"
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/51812806571/artifacts" --jq '.artifacts[] | select(.name=="android-2.3.18-unsigned-no-vpn-credentials" and .expired==false) | .name' | grep -Fx android-2.3.18-unsigned-no-vpn-credentials; then
-              echo "reuse=true" >> "$GITHUB_OUTPUT"
-              echo "Prior Android artifact and independent checks verified against identical source."
-            else
-              echo "reuse=false" >> "$GITHUB_OUTPUT"
-              echo "Prior artifact expired; rebuild the same verified source."
-            fi
-          else
-            echo "reuse=false" >> "$GITHUB_OUTPUT"
-            echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   keys:
     runs-on: ubuntu-24.04
@@ -111,37 +91,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/download-artifact@v4
-        if: needs.source.outputs.reuse == 'true'
-        with:
-          name: android-2.3.18-unsigned-no-vpn-credentials
-          path: V2rayNG/app/build/outputs/apk/playstore/release
-          run-id: 51812806571
-          github-token: ${{ github.token }}
       - uses: actions/checkout@v4
-        if: needs.source.outputs.reuse != 'true'
         with:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6.1.0
-        if: needs.source.outputs.reuse != 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v4
-        if: needs.source.outputs.reuse != 'true'
         with:
           log-accepted-android-sdk-licenses: false
           cmdline-tools-version: '14742923'
           packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
       - uses: actions/setup-go@v5
-        if: needs.source.outputs.reuse != 'true'
         with:
           go-version-file: AndroidLibXrayLite/go.mod
           cache: false
       - name: Build exact checked-out native submodules
-        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -161,10 +129,8 @@ jobs:
           go mod download
           gomobile bind -v -target=android -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../V2rayNG/app/libs/libv2ray.aar ./
       - name: Bundle geo databases
-        if: needs.source.outputs.reuse != 'true'
         run: bash scripts/install-geo-assets.sh
       - name: Prepare credential-free release transport template
-        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -183,11 +149,9 @@ jobs:
           (assets/"managed-profile.json").write_text(json.dumps(profile, separators=(",",":")))
           PY
       - name: Build unsigned production-mode APK templates
-        if: needs.source.outputs.reuse != 'true'
         working-directory: V2rayNG
         run: bash gradlew :app:assemblePlaystoreRelease --no-daemon
       - name: Validate release packaging and disposable signing/personalization
-        if: needs.source.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -203,7 +167,7 @@ jobs:
           for apk in apks:
               badging = subprocess.check_output(["aapt2","dump","badging",str(apk)],text=True)
               assert "package: name='net.mariweb.vpn'" in badging
-              assert "versionCode='4000758'" in badging and "versionName='2.3.18'" in badging
+              assert "versionCode='4000759'" in badging and "versionName='2.3.19'" in badging
               assert subprocess.run(["apksigner","verify",str(apk)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode != 0
               with zipfile.ZipFile(apk) as archive:
                   names = set(archive.namelist())
@@ -245,7 +209,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: android-2.3.18-unsigned-no-vpn-credentials
+          name: android-2.3.19-unsigned-no-vpn-credentials
           path: V2rayNG/app/build/outputs/apk/playstore/release/*.apk
           if-no-files-found: error
           retention-days: 7
@@ -303,7 +267,7 @@ jobs:
           Get-FileHash $dest -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-0.3.8-activation-template-no-vpn-credentials
+          name: windows-0.3.9-activation-template-no-vpn-credentials
           path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
           if-no-files-found: error
           retention-days: 7
@@ -335,11 +299,11 @@ jobs:
           [[ "$result" == "completed:success" ]]
       - uses: actions/download-artifact@v4
         with:
-          name: android-2.3.18-unsigned-no-vpn-credentials
+          name: android-2.3.19-unsigned-no-vpn-credentials
           path: release/android
       - uses: actions/download-artifact@v4
         with:
-          name: windows-0.3.8-activation-template-no-vpn-credentials
+          name: windows-0.3.9-activation-template-no-vpn-credentials
           path: release/windows
       - name: Stage artifacts on VPS and activate only the root-approved pilot
         shell: bash
@@ -372,6 +336,7 @@ jobs:
           win=release/windows/Rouge-VPN-Setup-activation-template.exe
           test -f "$win"
           timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
-          { printf '%s\n' '{"versionCode":308,"versionName":"0.3.8"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
-          timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null
-          echo "Pilot activation command completed. Download links are stored privately on the VPS."
+          { printf '%s\n' '{"versionCode":309,"versionName":"0.3.9"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
+          timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null | tee "$work/activation.log"
+          grep -Fx "ROUGE_PERSONAL_UPDATES_PASS; no Xray restart" "$work/activation.log"
+          echo "Personal updates published. Existing download links are unchanged."

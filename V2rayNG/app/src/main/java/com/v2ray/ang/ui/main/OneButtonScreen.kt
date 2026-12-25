@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,7 +47,7 @@ private val ConnectedGreen = Color(0xFF21774E)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: () -> Unit) {
+fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: Boolean, onToggle: () -> Unit) {
     val state by mainViewModel.uiState.collectAsStateWithLifecycle()
     val settings by mainViewModel.rouge.collectAsStateWithLifecycle()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -61,9 +62,10 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
     val dark = settings.dark ?: isSystemInDarkTheme()
     val background = if (dark) Color(0xFF161619) else Color(0xFFF5F4F4)
     val foreground = if (dark) Color.White else Color(0xFF161619)
-    val secondary = if (dark) Color(0xFFB5B5BC) else Color(0xFF64646B)
-    val accent = if (dark) Color(0xFFFF7184) else Rouge
-    val line = if (dark) Color(0xFF545459) else Color(0xFFCBC8CB)
+    val secondary = if (dark) Color(0xFFC2C2C5) else Color(0xFF64646B)
+    val accent = if (dark) Color(0xFFE04A61) else Rouge
+    val line = if (dark) Color(0xFF7B7B81) else Color(0xFF76767E)
+    val selection = if (dark) Color(0xFF2C222D) else Color(0xFFFBE3E3)
     val statusText = stringResource(when {
         preparing -> R.string.rouge_connecting
         !state.isRunning -> R.string.rouge_disconnected
@@ -109,29 +111,29 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                     .padding(top = 20.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val modeEnabled = settings.modeEnabled(state.isRunning, preparing)
+                val modeEnabled = settings.modeEnabled(state.isRunning, preparing || stopping)
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RougeChoice(stringResource(R.string.rouge_all_sites), settings.full, modeEnabled,
-                        foreground, accent, line, Modifier.weight(1f).testTag("rouge_full")) {
+                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_full")) {
                         mainViewModel.onAction(MainAction.RougeMode(true))
                     }
                     RougeChoice(stringResource(R.string.rouge_foreign_sites), !settings.full, modeEnabled,
-                        foreground, accent, line, Modifier.weight(1f).testTag("rouge_split")) {
+                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_split")) {
                         mainViewModel.onAction(MainAction.RougeMode(false))
                     }
                 }
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RougeChoice(stringResource(R.string.rouge_light), !dark, settings.themeEnabled,
-                        foreground, accent, line, Modifier.weight(1f).testTag("rouge_light")) {
+                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_light")) {
                         mainViewModel.onAction(MainAction.RougeTheme(false))
                     }
                     RougeChoice(stringResource(R.string.rouge_dark), dark, settings.themeEnabled,
-                        foreground, accent, line, Modifier.weight(1f).testTag("rouge_dark")) {
+                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_dark")) {
                         mainViewModel.onAction(MainAction.RougeTheme(true))
                     }
                 }
-                RougeChoice(stringResource(R.string.rouge_check), null, state.isRunning && !state.isTesting,
-                    foreground, accent, line, Modifier.fillMaxWidth().testTag("rouge_check")) {
+                RougeChoice(stringResource(R.string.rouge_check), null, state.isRunning && !state.isTesting && !stopping,
+                    foreground, accent, line, selection, Modifier.fillMaxWidth().testTag("rouge_check")) {
                     mainViewModel.onAction(MainAction.RougeCheck)
                 }
                 if (settings.showCheck && state.isRunning) {
@@ -146,7 +148,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                     RougeChoice(
                         if (settings.updating) stringResource(R.string.rouge_download_progress, settings.progress)
                         else stringResource(R.string.rouge_update, release.name),
-                        null, settings.updateEnabled, foreground, accent, line,
+                        null, settings.updateEnabled, foreground, accent, line, selection,
                         Modifier.fillMaxWidth().testTag("rouge_update")
                     ) { mainViewModel.onAction(MainAction.RougeUpdate) }
                 }
@@ -163,27 +165,28 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.rouge_brand), color = foreground, style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.rouge_suffix), color = accent, style = MaterialTheme.typography.headlineLarge,
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.rouge_suffix), color = foreground, style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Medium)
                     }
                     Text(stringResource(R.string.rouge_slogan), color = secondary, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(44.dp))
                     Text(statusText, color = if (healthy) {
                         if (dark) Color(0xFF72D7AF) else ConnectedGreen
-                    } else if (failed) accent else secondary, style = MaterialTheme.typography.titleMedium,
+                    } else secondary, style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center, modifier = Modifier.testTag("vpn_status"))
                     Spacer(Modifier.height(24.dp))
                     Button(
-                        onClick = onToggle, enabled = !preparing && !settings.saving,
+                        onClick = onToggle, enabled = !preparing && !stopping && !settings.saving,
                         modifier = Modifier.size(160.dp).testTag("vpn_toggle")
                             .border(3.dp, if (healthy) ConnectedGreen else accent, CircleShape),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = if (healthy) ConnectedGreen else Rouge,
-                            contentColor = Color.White, disabledContainerColor = Rouge, disabledContentColor = Color.White),
+                            contentColor = Color.White, disabledContainerColor = if (healthy) ConnectedGreen else Rouge, disabledContentColor = Color.White),
                         contentPadding = PaddingValues(12.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (preparing || (state.isRunning && result == null)) {
+                            if (preparing || stopping || (state.isRunning && result == null)) {
                                 CircularProgressIndicator(modifier = Modifier.size(46.dp), color = Color.White)
                             } else {
                                 Icon(painterResource(R.drawable.rouge_power), contentDescription = null,
@@ -204,7 +207,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, onToggle: 
 
 @Composable
 private fun RougeChoice(label: String, chosen: Boolean?, enabled: Boolean,
-                        foreground: Color, accent: Color, line: Color, modifier: Modifier,
+                        foreground: Color, accent: Color, line: Color, selection: Color, modifier: Modifier,
                         onClick: () -> Unit) {
     val borderColor = if (chosen == false) line else accent
     val shape = RoundedCornerShape(8.dp)
@@ -214,13 +217,14 @@ private fun RougeChoice(label: String, chosen: Boolean?, enabled: Boolean,
         // can inspect their checked/selected state on the same clickable node.
         Box(
             modifier = modifier.heightIn(min = 60.dp)
-                .border(1.dp, borderColor, shape)
+                .clip(shape)
+                .background(if (chosen) selection else Color.Transparent)
+                .border(if (chosen) 2.dp else 1.dp, borderColor, shape)
                 .selectable(selected = chosen, enabled = enabled, role = Role.RadioButton, onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            val color = if (chosen) accent else foreground
-            Text(label, color = if (enabled) color else color.copy(alpha = 0.6f),
+            Text(label, color = if (enabled) foreground else foreground.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
         }
     } else {
@@ -229,7 +233,7 @@ private fun RougeChoice(label: String, chosen: Boolean?, enabled: Boolean,
             modifier = modifier.heightIn(min = 60.dp),
             shape = shape, border = BorderStroke(1.dp, borderColor),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground,
-                disabledContentColor = foreground.copy(alpha = 0.6f)),
+                disabledContentColor = foreground.copy(alpha = 0.72f)),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)

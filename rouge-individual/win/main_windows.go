@@ -82,7 +82,7 @@ var configBytes []byte
 var page = 0
 var settings = preferences{Full: true, Dark: true, Tray: true, Transport: "stream-one"}
 var header, action, toggle, navHome, navDiag, navSettings, modeLabel, diagTitle, settingsTitle, autoButton, trayButton, themeButton, exitButton, launchButton, settingsNote uintptr
-var brandVPN, lightThemeButton uintptr
+var lightThemeButton uintptr
 var updates = make(chan func(), 64)
 
 func post(f func()) { updates <- f; call(u, "PostMessageW", hwnd, 0x8001, 0, 0) }
@@ -107,41 +107,6 @@ func apply() {
 		text(action, "Подключить")
 	}
 }
-func stopProcess(p *exec.Cmd, d chan struct{}) {
-	if p == nil || p.Process == nil {
-		return
-	}
-	select {
-	case <-d:
-		return
-	default:
-	}
-	pid := uintptr(p.Process.Pid)
-	if call(k, "AttachConsole", pid) != 0 {
-		sent := false
-		if call(k, "SetConsoleCtrlHandler", 0, 1) != 0 {
-			sent = call(k, "GenerateConsoleCtrlEvent", 0, 0) != 0
-			// Retain the ignore attribute until detached from the child console.
-			call(k, "FreeConsole")
-			call(k, "SetConsoleCtrlHandler", 0, 0)
-		} else {
-			call(k, "FreeConsole")
-		}
-		if sent {
-			select {
-			case <-d:
-				return
-			case <-time.After(4 * time.Second):
-			}
-		}
-	}
-	_ = p.Process.Kill()
-	select {
-	case <-d:
-	case <-time.After(3 * time.Second):
-	}
-}
-
 // A single GUI operation owns the worker and any child process until completion.
 // Never release persistent WFP as a side effect of a failed connection.
 var corePrepared bool
@@ -380,6 +345,13 @@ func runDisconnect(closeWindow bool) {
 		}
 		if err == nil {
 			err = unlockGuard()
+			if err == nil {
+				if present, e := guardPresent(); e != nil {
+					err = e
+				} else if present {
+					err = fmt.Errorf("Kill Switch не снят")
+				}
+			}
 		}
 		post(func() {
 			busy = false
@@ -436,13 +408,40 @@ func runDiag() {
 		})
 	}()
 }
+type controlBounds struct { x, y, width, height int }
+var logicalControls = map[uintptr]controlBounds{}
 func add(class, caption string, style uint32, x, y, cx, cy int, id uintptr) uintptr {
 	h := call(u, "CreateWindowExW", 0, w(class), w(caption), uintptr(0x50000000|style), uintptr(px(x)), uintptr(px(y)), uintptr(px(cx)), uintptr(px(cy)), hwnd, id, 0, 0)
 	call(u, "SendMessageW", h, 0x30, font, 1)
+	if h != 0 { logicalControls[h] = controlBounds{x, y, cx, cy} }
 	return h
+}
+func rescaleControls() {
+	oldFont, oldHead := font, headFont
+	font, headFont = makeFont(15, 400), makeFont(22, 600)
+	for h, b := range logicalControls {
+		call(u, "SetWindowPos", h, 0, uintptr(px(b.x)), uintptr(px(b.y)), uintptr(px(b.width)), uintptr(px(b.height)), 0x14)
+		f := font
+		if h == title || h == settingsTitle { f = headFont }
+		call(u, "SendMessageW", h, 0x30, f, 1)
+	}
+	call(u, "SendMessageW", header, 0x170, loadIconAt(px(40)), 0)
+	call(u, "SendMessageW", hwnd, 0x80, 0, loadIconAt(px(16)))
+	call(u, "SendMessageW", hwnd, 0x80, 1, loadIconAt(px(32)))
+	call(g, "DeleteObject", oldFont)
+	call(g, "DeleteObject", oldHead)
+	call(u, "RedrawWindow", hwnd, 0, 0, 0x0485)
 }
 func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	switch m {
+	case 0x02E0: // WM_DPICHANGED
+		if dpi := int(wp & 0xffff); dpi >= 96 && dpi <= 480 && lp != 0 {
+			scale = dpi
+			r := (*rect)(unsafe.Pointer(lp))
+			call(u, "SetWindowPos", h, 0, uintptr(r.left), uintptr(r.top), uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0x14)
+			if header != 0 && hwnd == h { rescaleControls() }
+		}
+		return 0
 	case 0x0020: // WM_SETCURSOR, including messages forwarded by child BUTTON controls.
 		if lp&0xffff == 1 && wp != 0 && call(u, "GetParent", wp) == h && call(u, "IsWindowEnabled", wp) != 0 && call(u, "IsWindowVisible", wp) != 0 {
 			switch call(u, "GetDlgCtrlID", wp) {
@@ -552,9 +551,6 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 		if lp == sub || lp == status || lp == settingsNote {
 			color = p.muted
 		}
-		if lp == brandVPN {
-			color = p.accent
-		}
 		if lp == status && connected {
 			color = p.green
 		}
@@ -576,10 +572,8 @@ func createRougeControls() {
 	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 312, 13, 36, 36, 112)
 	header = add("STATIC", "", 3|0x200, 165, 65, 40, 40, 0)
 	call(u, "SendMessageW", header, 0x170, loadHeaderIcon(), 0)
-	title = add("STATIC", "rouge", 2, 55, 119, 147, 30, 0)
+	title = add("STATIC", "rouge vpn", 1, 15, 119, 340, 30, 0)
 	call(u, "SendMessageW", title, 0x30, headFont, 1)
-	brandVPN = add("STATIC", "vpn", 0, 204, 119, 100, 30, 0)
-	call(u, "SendMessageW", brandVPN, 0x30, headFont, 1)
 	sub = add("STATIC", "Freedom in one touch.", 1, 15, 155, 340, 22, 0)
 	status = add("STATIC", "VPN отключён", 1, 15, 218, 340, 44, 0)
 	connect = add("BUTTON", "Подключить", 0x10000|0xB, 95, 270, 180, 180, 101)
@@ -601,7 +595,16 @@ func createRougeControls() {
 
 func main() {
 	runtime.LockOSThread()
-	call(u, "SetProcessDPIAware")
+	if len(os.Args) > 1 && os.Args[1] == "--stop-core" {
+		os.Exit(stopCoreHelper(os.Args))
+	}
+	// Prefer per-monitor DPI; do not change the process awareness twice.
+	awareness := u.NewProc("SetProcessDpiAwarenessContext")
+	if awareness.Find() != nil {
+		call(u, "SetProcessDPIAware")
+	} else if ok, _, _ := awareness.Call(^uintptr(3)); ok == 0 {
+		call(u, "SetProcessDPIAware")
+	}
 	dc := call(u, "GetDC", 0)
 	dpi := call(g, "GetDeviceCaps", dc, 88)
 	call(u, "ReleaseDC", 0, dc)
@@ -691,7 +694,7 @@ func main() {
 	defer call(g, "DeleteObject", lightBrush)
 	name, _ := syscall.UTF16PtrFromString("RougeVPNWindow")
 	inst := call(k, "GetModuleHandleW", 0)
-	wc := wndclass{size: uint32(unsafe.Sizeof(wndclass{})), proc: syscall.NewCallback(wndProc), instance: inst, cursor: call(u, "LoadCursorW", 0, 32512), bg: 16, icon: loadIcon(), small: loadIcon(), name: uintptr(unsafe.Pointer(name))}
+	wc := wndclass{size: uint32(unsafe.Sizeof(wndclass{})), proc: syscall.NewCallback(wndProc), instance: inst, cursor: call(u, "LoadCursorW", 0, 32512), bg: 16, icon: loadIconAt(px(32)), small: loadIconAt(px(16)), name: uintptr(unsafe.Pointer(name))}
 	if call(u, "RegisterClassExW", uintptr(unsafe.Pointer(&wc))) == 0 {
 		box(0, "Ошибка регистрации окна")
 		return
@@ -700,6 +703,14 @@ func main() {
 	if hwnd == 0 {
 		box(0, "Не удалось создать окно")
 		return
+	}
+	// Get the actual monitor DPI for the new window when available.
+	dpiForWindow := u.NewProc("GetDpiForWindow")
+	if dpiForWindow.Find() == nil {
+		if dpi, _, _ := dpiForWindow.Call(hwnd); dpi >= 96 && dpi <= 480 && int(dpi) != scale {
+			scale = int(dpi)
+			call(u, "SetWindowPos", hwnd, 0, 0, 0, uintptr(px(386)), uintptr(px(620)), 0x16)
+		}
 	}
 	font = makeFont(15, 400)
 	headFont = makeFont(22, 600)

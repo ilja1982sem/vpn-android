@@ -41,7 +41,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	page, connected, busy, locked, release = 0, false, false, false, nil
 	createRougeControls()
 	defer func() { release, connected, locked, busy = nil, false, false, false }()
-	for _, h := range []uintptr{header, title, brandVPN, connect, navSettings, navHome, toggle, modeLabel, themeButton, lightThemeButton, diagnostics, updateButton, unlockButton} {
+	for _, h := range []uintptr{header, title, connect, navSettings, navHome, toggle, modeLabel, themeButton, lightThemeButton, diagnostics, updateButton, unlockButton} {
 		if h == 0 {
 			t.Fatal("missing native control")
 		}
@@ -72,9 +72,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.9"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.10"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.9" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.10" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -85,5 +85,13 @@ func TestRougeSettingsControls(t *testing.T) {
 	click(110)
 	if !visible(connect) || visible(unlockButton) || visible(updateButton) {
 		t.Fatal("close settings did not return to home")
+	}
+}
+
+func TestRougeIconsAtCommonDPI(t *testing.T) {
+	fallback := call(u,"LoadIconW",0,32512)
+	for _, size := range []int{16,20,24,32,40,48,64,80,96,128,256} {
+		h:=loadIconAt(size)
+		if h==0 || h==fallback { t.Fatalf("Rouge icon failed at %d px",size) }
 	}
 }
