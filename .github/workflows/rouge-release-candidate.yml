@@ -1,4 +1,4 @@
-name: Rouge release candidate packaging (no credentials)
+name: Rouge individual pilot release
 
 on:
   workflow_dispatch:
@@ -8,12 +8,64 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: rouge-release-candidate-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  keys:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 20
+    outputs:
+      public_key: ${{ steps.keys.outputs.public_key }}
+      channel: ${{ steps.keys.outputs.channel }}
+    steps:
+      - name: Read public signing metadata from root-owned VPS signer
+        id: keys
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_PORT SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing environment secret: $name"; exit 1; }
+          done
+          [[ "$SSH_HOST" == "5.10.223.24" && "$SSH_PORT" == "22" && "$SSH_USER" == "rouge-deploy" ]]
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$work/known_hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          chmod 600 "$work/key" "$work/known_hosts"
+          opts=(-F /dev/null -T -p "$SSH_PORT" -i "$work/key" -o BatchMode=yes
+                -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519
+                -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
+                -o ConnectTimeout=10 -o ConnectionAttempts=1 -o PasswordAuthentication=no
+                -o KbdInteractiveAuthentication=no -o ClearAllForwardings=yes -o LogLevel=ERROR)
+          deadline=$((SECONDS + 1000))
+          until timeout 15s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-public-v1 </dev/null > "$work/public.json" 2>/dev/null; do
+            (( SECONDS < deadline )) || { echo "::error::Release bootstrap not installed"; exit 1; }
+            sleep 10
+          done
+          python3 - "$work/public.json" <<'PYKEYS'
+          import json,os,re,sys
+          p=json.load(open(sys.argv[1]))
+          assert set(p)=={"windowsPublicKey","windowsChannel"}
+          assert all(re.fullmatch("[a-f0-9]{64}",v) for v in p.values())
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              print("public_key="+p["windowsPublicKey"],file=out)
+              print("channel="+p["windowsChannel"],file=out)
+          print("Persistent server signer is ready; only public metadata received")
+          PYKEYS
+
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -86,7 +138,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, re, subprocess, sys, tempfile, uuid, zipfile
           sys.path.insert(0,"rouge-individual/server")
-          from personalize_android import ASSET, MARKER, CAPABLE, rewrite, cert
+          from personalize_android import ASSET, MARKER, CAPABLE, UPDATE_ASSET, update_url, rewrite, cert
           apks = sorted(pathlib.Path("V2rayNG/app/build/outputs/apk/playstore/release").glob("*.apk"))
           assert len(apks) == 5, [a.name for a in apks]
           allowed = {"armeabi-v7a","arm64-v8a","x86","x86_64"}
@@ -125,11 +177,12 @@ jobs:
               signed = sign(template,"template")
               raw = d/"personal.raw.apk"
               identity = str(uuid.uuid4())
-              rewrite(signed,raw,identity)
+              rewrite(signed,raw,identity,1)
               personal = sign(raw,"personal")
               assert cert(signed)==cert(personal)
               with zipfile.ZipFile(personal) as archive:
                   assert archive.read(MARKER)==b"1\n"
+                  assert archive.read(UPDATE_ASSET).decode().strip()==update_url(1,identity)
                   assert json.loads(archive.read(ASSET))["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"]==identity
           print("Disposable release signature and personal APK verification passed; temporary key deleted.")
           PY
@@ -141,6 +194,7 @@ jobs:
           retention-days: 7
 
   windows:
+    needs: keys
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -162,9 +216,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'GUI build failed' }
           go test -count=1 -v ./...
           if ($LASTEXITCODE) { throw 'Windows tests failed' }
-      - name: Package actual transport with placeholder identity, no update signing key
+      - name: Package actual transport and independent signed update channel
         working-directory: rouge-individual/win
         shell: pwsh
+        env:
+          UPDATE_KEY: ${{ needs.keys.outputs.public_key }}
+          UPDATE_CHANNEL: ${{ needs.keys.outputs.channel }}
         run: |
           $ErrorActionPreference = 'Stop'
           $profile = Get-Content profile.json -Raw | ConvertFrom-Json
@@ -173,7 +230,9 @@ jobs:
           $server.address = '5.10.223.24'
           $profile.outbounds[0].streamSettings.tlsSettings.serverName = '5.10.223.24'
           [IO.File]::WriteAllText((Join-Path $PWD 'profile.json'), ($profile | ConvertTo-Json -Depth 30 -Compress), [Text.UTF8Encoding]::new($false))
-          go build -trimpath -ldflags '-s -w -H windowsgui' -o installer/payload.exe .
+          if ($env:UPDATE_KEY -notmatch '^[a-f0-9]{64}$' -or $env:UPDATE_CHANNEL -notmatch '^[a-f0-9]{64}$') { throw 'Invalid public update metadata' }
+          $flags = "-s -w -H windowsgui -X main.updateKey=$env:UPDATE_KEY -X main.releaseChannel=$env:UPDATE_CHANNEL"
+          go build -trimpath -ldflags $flags -o installer/payload.exe .
           if ($LASTEXITCODE) { throw 'GUI build failed' }
           $dest = "$env:RUNNER_TEMP\Rouge-VPN-Setup-activation-template.exe"
           go build -trimpath -ldflags '-s -w -H windowsgui' -o $dest ./installer
@@ -186,3 +245,69 @@ jobs:
           path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
           if-no-files-found: error
           retention-days: 7
+
+
+  pilot:
+    needs: [android, windows, keys]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    steps:
+      - name: Wait for all independent candidate checks on the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 2200))
+          while (( SECONDS < deadline )); do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .status+":" + (.conclusion // "")' | head -1)"
+            if [[ "$result" == "completed:success" ]]; then
+              echo "All independent candidate checks passed"
+              break
+            fi
+            if [[ "$result" == completed:* ]]; then echo "::error::Independent checks failed"; exit 1; fi
+            sleep 15
+          done
+          [[ "$result" == "completed:success" ]]
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-2.3.18-unsigned-no-vpn-credentials
+          path: release/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-0.3.8-activation-template-no-vpn-credentials
+          path: release/windows
+      - name: Stage artifacts on VPS and activate only the root-approved pilot
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_PORT SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing environment secret: $name"; exit 1; }
+          done
+          [[ "$SSH_HOST" == "5.10.223.24" && "$SSH_PORT" == "22" && "$SSH_USER" == "rouge-deploy" ]]
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$work/known_hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          chmod 600 "$work/key" "$work/known_hosts"
+          opts=(-F /dev/null -T -p "$SSH_PORT" -i "$work/key" -o BatchMode=yes
+                -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519
+                -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
+                -o ConnectTimeout=10 -o ConnectionAttempts=1 -o PasswordAuthentication=no
+                -o KbdInteractiveAuthentication=no -o ClearAllForwardings=yes -o LogLevel=ERROR)
+          mapfile -t apks < <(find release/android -name '*universal.apk' -type f)
+          [[ "${#apks[@]}" -eq 1 ]]
+          win=release/windows/Rouge-VPN-Setup-activation-template.exe
+          test -f "$win"
+          timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
+          { printf '%s\n' '{"versionCode":308,"versionName":"0.3.8"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
+          timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null
+          echo "Pilot activation command completed. Download links are stored privately on the VPS."

@@ -5,6 +5,9 @@ from datetime import datetime, timezone
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def digest(t): return hashlib.sha256(t.encode()).hexdigest()
+def update_digest(key):
+    return digest('rouge-individual-android-update-v1:'+str(uuid.UUID(key)))
+
 def connect(path):
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     os.umask(0o077)

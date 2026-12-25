@@ -1,6 +1,6 @@
 import json, tempfile, unittest, uuid, zipfile
 from pathlib import Path
-from personalize_android import rewrite, ASSET, MARKER, CAPABLE, verified_signer_digest
+from personalize_android import rewrite, ASSET, MARKER, CAPABLE, verified_signer_digest, UPDATE_ASSET, update_url
 
 class Personalization(unittest.TestCase):
     def template(self, path, capable=True):
@@ -18,11 +18,12 @@ class Personalization(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d=Path(d); template=d/'template.apk'; p=self.template(template)
             for i,key in enumerate((str(uuid.uuid4()),str(uuid.uuid4()))):
-                target=d/f'{i}.apk'; rewrite(template,target,key)
+                target=d/f'{i}.apk'; rewrite(template,target,key,i+1)
                 with zipfile.ZipFile(target) as z:
                     self.assertEqual(json.loads(z.read(ASSET))['outbounds'][0]['settings']['vnext'][0]['users'][0]['id'],key)
                     self.assertEqual(z.read(MARKER),b'1\n')
-                    self.assertEqual(z.read('assets/rouge-release-url.txt'),b'unchanged')
+                    self.assertNotIn('assets/rouge-release-url.txt',z.namelist())
+                    self.assertEqual(z.read(UPDATE_ASSET).decode().strip(),update_url(i+1,key))
                     self.assertEqual(z.read('classes.dex'),b'code')
                     self.assertNotIn('META-INF/OLD.RSA',z.namelist())
             with zipfile.ZipFile(template) as z:

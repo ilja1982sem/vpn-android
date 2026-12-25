@@ -80,7 +80,7 @@ func releaseURL(raw []byte) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	return fmt.Sprintf("https://%s:8443/rouge/%s/windows/", host, channel), nil
+	return fmt.Sprintf("https://%s:8443/rouge-individual-windows/%s/", host, channel), nil
 }
 func updateClient(useProxy bool) *http.Client {
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}

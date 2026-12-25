@@ -87,7 +87,7 @@ func TestReleaseURL(t *testing.T) {
 	defer func() { releaseChannel = old }()
 	releaseChannel = strings.Repeat("a", 64)
 	u, e := releaseURL([]byte(sample))
-	if e != nil || !strings.HasPrefix(u, "https://192.0.2.1:8443/rouge/") || !strings.HasSuffix(u, "/windows/") {
+	if e != nil || !strings.HasPrefix(u, "https://192.0.2.1:8443/rouge-individual-windows/") || !strings.HasSuffix(u, releaseChannel+"/") {
 		t.Fatal("bad URL", e)
 	}
 }

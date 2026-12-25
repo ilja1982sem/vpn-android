@@ -83,6 +83,14 @@ def main():
     if command == "rouge-prepare-v2":
         # Only the root-owned, digest-pinned first-install helper may use sudo.
         return subprocess.call(["/usr/bin/sudo", "-n", "/usr/local/sbin/rouge-install-inactive"])
+    release_commands = {
+        "rouge-release-public-v1": "public",
+        "rouge-release-android-v1": "android",
+        "rouge-release-windows-v1": "windows",
+        "rouge-release-activate-v1": "activate",
+    }
+    if command in release_commands:
+        return subprocess.call(["/usr/bin/sudo", "-n", "/usr/local/sbin/rouge-release-control", release_commands[command]])
     print("Command not allowed", file=sys.stderr)
     return 1
 

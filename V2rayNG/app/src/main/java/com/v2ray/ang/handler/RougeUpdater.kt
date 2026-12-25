@@ -14,30 +14,77 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import javax.net.ssl.HttpsURLConnection
 
 /** Private release channel; network requests use the app's existing VPN-excluded UID. */
 object RougeUpdater {
     private const val ASSET = "rouge-release-url.txt"
+    private const val PERSONAL_ASSET = "rouge-personal-update-url.txt"
+    private const val PROFILE_ASSET = "assets/managed-profile.json"
+    private const val PERSONAL_MARKER = "assets/rouge-individual-v1.txt"
     private const val LIMIT = 80L * 1024 * 1024
+    private const val PERSONAL_LIMIT = 160L * 1024 * 1024
     data class Release(val code: Long, val name: String, val size: Long, val sha256: String)
 
-    fun parseManifest(raw: String): Release {
+    fun parseManifest(raw: String, personal: Boolean = false): Release {
         val o = JsonParser.parseString(raw).asJsonObject
         val code = o.get("versionCode").asLong
         val name = o.get("versionName").asString
         val size = o.get("size").asLong
         val hash = o.get("sha256").asString
-        require(code > 0 && name.matches(Regex("[0-9A-Za-z._-]{1,40}")))
-        require(size in 1..LIMIT && hash.matches(Regex("[a-f0-9]{64}")))
+        require(code in 1..2_100_000_000L && name.matches(Regex("[0-9A-Za-z._-]{1,40}")))
+        require(size in 1..(if (personal) PERSONAL_LIMIT else LIMIT) && hash.matches(Regex("[a-f0-9]{64}")))
         return Release(code, name, size, hash)
     }
 
-    private fun manifestUrl(context: Context): URL {
-        val url = URL(context.assets.open(ASSET).bufferedReader().use { it.readText().trim() })
+    internal fun validateManifestUrl(raw: String, personal: Boolean): URL {
+        val url = URL(raw)
         require(url.protocol == "https" && url.userInfo == null && url.query == null &&
             url.ref == null && url.path.endsWith("/latest.json"))
+        if (personal) require(url.host == "5.10.223.24" && url.port == 8443 &&
+            url.path.matches(Regex("/install/update/[1-9][0-9]{0,17}/[a-f0-9]{64}/latest\\.json")))
         return url
+    }
+
+    private fun manifestUrl(context: Context, personal: Boolean): URL {
+        val asset = if (personal) PERSONAL_ASSET else ASSET
+        return validateManifestUrl(context.assets.open(asset).bufferedReader().use { it.readText().trim() }, personal)
+    }
+
+    internal fun updateFilename(code: Long, personal: Boolean): String {
+        require(code in 1..2_100_000_000L)
+        return "Rouge-VPN-" + code + if (personal) "-universal.apk" else "-arm64.apk"
+    }
+
+    private fun checkIncomingIdentity(context: Context, file: File, personal: Boolean) {
+        ZipFile(file).use { zip ->
+            val marker = zip.getEntry(PERSONAL_MARKER)
+            if (!personal) {
+                require(marker == null)
+                return
+            }
+            require(marker != null && marker.size in 1L..8L)
+            fun readAsset(name: String, limit: Int): String {
+                val entry = requireNotNull(zip.getEntry(name))
+                require(entry.size in 1L..limit.toLong())
+                return zip.getInputStream(entry).use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(out.size() + count <= limit)
+                        out.write(buffer, 0, count)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
+            }
+            require(readAsset(PERSONAL_MARKER, 8).trim() == "1")
+            require(ManagedBootstrap.permitsProfile(context, readAsset(PROFILE_ASSET, 524288)))
+            require(readAsset("assets/" + PERSONAL_ASSET, 1024).trim() == manifestUrl(context, true).toString())
+            require(zip.getEntry("assets/" + ASSET) == null)
+        }
     }
 
     private fun connect(url: URL): HttpsURLConnection =
@@ -68,9 +115,10 @@ object RougeUpdater {
 
     @Suppress("DEPRECATION")
     fun check(context: Context): Release? {
-        // A shared-channel APK does not contain this recipient's identity.
-        if (ManagedBootstrap.isIndividual(context)) return null
-        val conn = connect(manifestUrl(context))
+        val personal = ManagedBootstrap.isIndividual(context)
+        // Older pilot APKs without a personal update asset remain usable.
+        if (personal && requireNotNull(context.assets.list("")).none { it == PERSONAL_ASSET }) return null
+        val conn = connect(manifestUrl(context, personal))
         try {
             if (conn.responseCode == 404) return null
             require(conn.responseCode == 200)
@@ -85,15 +133,16 @@ object RougeUpdater {
                 }
                 out.toByteArray()
             }
-            val release = parseManifest(bytes.toString(Charsets.UTF_8))
+            val release = parseManifest(bytes.toString(Charsets.UTF_8), personal)
             return release.takeIf { it.code > code(context.packageManager.getPackageInfo(context.packageName, 0)) }
         } finally { conn.disconnect() }
     }
 
     @Suppress("DEPRECATION")
     fun download(context: Context, release: Release, progress: (Int) -> Unit): File {
-        require(!ManagedBootstrap.isIndividual(context)) { "Use your personal download link" }
-        val url = URL(manifestUrl(context), "Rouge-VPN-" + release.code + "-arm64.apk")
+        val personal = ManagedBootstrap.isIndividual(context)
+        require(release.size in 1..(if (personal) PERSONAL_LIMIT else LIMIT))
+        val url = URL(manifestUrl(context, personal), updateFilename(release.code, personal))
         val dir = File(context.cacheDir, "rouge-updates").apply { mkdirs() }
         val tmp = File(dir, "pending.apk")
         val target = File(dir, "Rouge-VPN.apk")
@@ -123,6 +172,7 @@ object RougeUpdater {
             val incoming = requireNotNull(pm.getPackageArchiveInfo(tmp.absolutePath, flags()))
             require(incoming.packageName == context.packageName && code(incoming) == release.code &&
                 code(incoming) > code(installed) && signatures(incoming) == signatures(installed))
+            checkIncomingIdentity(context, tmp, personal)
             target.delete()
             require(tmp.renameTo(target))
             return target
@@ -143,7 +193,7 @@ object RougeUpdater {
     }
 
     suspend fun install(context: Context, file: File) {
-        require(withContext(Dispatchers.IO) { !ManagedBootstrap.isIndividual(context) })
+        withContext(Dispatchers.IO) { checkIncomingIdentity(context, file, ManagedBootstrap.isIndividual(context)) }
         require(canInstall(context))
         val uri = FileProvider.getUriForFile(context, context.packageName + ".cache", file)
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")

@@ -1,13 +1,27 @@
 """Loopback-only download gateway; nginx terminates TLS and serves files."""
-import argparse, re, os, json
+import argparse, re, os, json, hmac
 from activation import activate, confirmed, schema
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from registry import connect, lookup, now
+from registry import connect, lookup, now, update_digest
 ROUTE=re.compile(r'/install/([A-Za-z0-9_-]{43})/(android|windows)\Z')
+UPDATE=re.compile(r'/install/update/([1-9][0-9]{0,17})/([a-f0-9]{64})/(latest\.json|Rouge-VPN-([1-9][0-9]{0,9})-universal\.apk)\Z')
 FILES={'android':('android.apk','Rouge-VPN.apk','application/vnd.android.package-archive'),'windows':('windows.exe','Rouge-VPN-Setup.exe','application/octet-stream')}
 def authorize(db,path,method):
+    if method not in ('GET','HEAD'): return None
+    update=UPDATE.fullmatch(path)
+    if update:
+        identifier, digest, filename, version=update.groups()
+        schema(db)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            user=db.execute('SELECT * FROM users WHERE id=? AND revoked IS NULL',(int(identifier),)).fetchone()
+            if user is None or not hmac.compare_digest(update_digest(user['vpn_uuid']),digest) or not confirmed(db,user):
+                return None
+            if version is None:
+                return (f'android-{identifier}-latest.json','latest.json','application/json')
+            return (f'android-{identifier}-{version}.apk',filename,FILES['android'][2])
     m=ROUTE.fullmatch(path)
-    if not m or method not in ('GET','HEAD'): return None
+    if not m: return None
     token,platform=m.groups()
     schema(db)
     with db:
