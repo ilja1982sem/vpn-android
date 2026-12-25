@@ -1,0 +1,78 @@
+name: Rouge VPS SSH preflight
+
+on:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths: ['.github/workflows/rouge-vps-preflight.yml']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rouge-vps-preflight
+  cancel-in-progress: false
+
+jobs:
+  ssh-preflight:
+    if: github.ref == 'refs/heads/gpt/individual-vpn-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Verify pinned SSH host and restricted deployment identity
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_PORT SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing environment secret: $name"
+              exit 1
+            fi
+          done
+          if [[ "$SSH_HOST" != '5.10.223.24' || "$SSH_PORT" != '22' || "$SSH_USER" != 'rouge-deploy' ]]; then
+            echo "::error::Unexpected VPS target, port or login"
+            exit 1
+          fi
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$work/known_hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          chmod 600 "$work/key" "$work/known_hosts"
+          if ! ssh-keygen -y -P '' -f "$work/key" > /dev/null 2>&1; then
+            echo "::error::Expected a valid unencrypted OpenSSH private key"
+            exit 1
+          fi
+          if ! ssh-keygen -F "$SSH_HOST" -f "$work/known_hosts" > /dev/null; then
+            echo "::error::Missing pinned host entry"
+            exit 1
+          fi
+          echo "Checking SSH authentication and forced command (no deployment)"
+          # A properly restricted key must return /usr/bin/id instead of running
+          # this harmless requested command. Never run arbitrary server operations.
+          result="$(timeout 40s ssh -F /dev/null -T \
+            -p "$SSH_PORT" -i "$work/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+            -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 -o ConnectionAttempts=1 \
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+            -o ClearAllForwardings=yes -o LogLevel=ERROR \
+            "$SSH_USER@$SSH_HOST" 'printf ROUGE_UNRESTRICTED_PREFLIGHT')"
+          if ! grep -Eq '^uid=[1-9][0-9]*\(rouge-deploy\)' <<< "$result"; then
+            echo "::error::Unexpected identity or forced command not enforced"
+            exit 1
+          fi
+          if grep -Eq '\((root|sudo|wheel)\)' <<< "$result"; then
+            echo "::error::Deployment identity has an unexpected privileged group"
+            exit 1
+          fi
+          echo "PASS: pinned host, SSH authentication and restricted non-root identity verified."
+          echo "No VPN service or server configuration was modified."
