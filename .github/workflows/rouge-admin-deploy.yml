@@ -1,0 +1,127 @@
+name: Rouge authorized VPS deployment
+
+on:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths:
+      - '.github/workflows/rouge-admin-deploy.yml'
+      - '.github/deploy/rouge-admin-rollout.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rouge-release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/gpt/individual-vpn-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require independently tested server source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tested=240a6f81e72891b265ed97e7ba0a6d2a38dace32
+          git diff --quiet "$tested" HEAD -- rouge-individual/server/
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51826985995" --jq '.head_sha+" "+.conclusion' | grep -Fx "$tested success"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install signature verifier
+        run: python -m pip install cryptography==50.0.0
+      - name: Deploy reviewed readiness fix and resume staged installation on VPS
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_PORT SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing environment secret: $name"; exit 1; }
+          done
+          [[ "$SSH_HOST" == "5.10.223.24" && "$SSH_PORT" == "22" && "$SSH_USER" == "rouge-deploy" ]]
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$work/known_hosts"
+          unset SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+          chmod 600 "$work/key" "$work/known_hosts"
+          opts=(-F /dev/null -T -p "$SSH_PORT" -i "$work/key" -o BatchMode=yes
+                -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519
+                -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
+                -o ConnectTimeout=10 -o ConnectionAttempts=1 -o PasswordAuthentication=no
+                -o KbdInteractiveAuthentication=no -o ClearAllForwardings=yes -o LogLevel=ERROR)
+          echo "Waiting for owner-authorized administrative access"
+          deadline=$((SECONDS + 600))
+          until [[ "$(timeout 15s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" 'sudo -n /usr/bin/id -u' </dev/null 2>/dev/null || true)" == 0 ]]; do
+            (( SECONDS < deadline )) || { echo "::error::Administrative SSH access is not available"; exit 1; }
+            sleep 5
+          done
+          echo "ROUGE_ADMIN_SSH_PASS"
+          mkdir "$work/bundle"
+          cp rouge-individual/server/{deploy.py,release_control.py,test_deploy.py,test_release_control.py} "$work/bundle/"
+          cp .github/deploy/rouge-admin-rollout.sh "$work/bundle/rollout.sh"
+          tar -C "$work/bundle" -cf - deploy.py release_control.py test_deploy.py test_release_control.py rollout.sh |
+            timeout 1200s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" 'sudo -n /bin/bash -c '"'"'set -euo pipefail; umask 077; d=$(mktemp -d /root/rouge-admin-stage.XXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d" -- deploy.py release_control.py test_deploy.py test_release_control.py rollout.sh; /bin/bash "$d/rollout.sh" "$d"'"'"''
+          timeout 30s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-public-v1 </dev/null > "$work/public.json"
+          cat > "$work/verify.py" <<'PY'
+          import base64, hashlib, json, re, sys, urllib.error, urllib.request
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+          try:
+              with open(sys.argv[1]) as f:
+                  public=json.load(f)
+              assert set(public)=={'windowsPublicKey','windowsChannel'}
+              assert all(re.fullmatch('[a-f0-9]{64}',v) for v in public.values())
+              origin='https://5.10.223.24:8443'
+              root=origin+'/rouge-individual-windows/'+public['windowsChannel']+'/'
+              opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              with opener.open(root+'latest.json',timeout=15) as result:
+                  assert result.status==200
+                  manifest=json.load(result)
+              code=manifest['versionCode']; name=manifest['versionName']; size=manifest['size']; digest=manifest['sha256']
+              assert code==308 and name=='0.3.8'
+              assert type(size)==int and 0<size<=80*1024*1024
+              assert re.fullmatch('[a-f0-9]{64}',digest)
+              message=f'RougeVPN-Individual-Windows-v1\n{code}\n{name}\n{size}\n{digest}\n'.encode()
+              Ed25519PublicKey.from_public_bytes(bytes.fromhex(public['windowsPublicKey'])).verify(base64.b64decode(manifest['signature'],validate=True),message)
+              if len(sys.argv)>2:
+                  with opener.open(root+f'Rouge-VPN-Setup-{code}-x64.exe',timeout=30) as result:
+                      assert result.status==200
+                      expected=result.headers.get('Content-Length')
+                      if expected is not None: assert int(expected)==size
+                      h=hashlib.sha256(); n=0
+                      while chunk:=result.read(1024*1024):
+                          n+=len(chunk)
+                          assert n<=size
+                          h.update(chunk)
+                      assert n==size and h.hexdigest()==digest
+                  for path in ('/install/'+'x'*43+'/android','/install/'+'x'*43+'/windows','/_rouge_private_files/windows.exe'):
+                      try:
+                          with opener.open(urllib.request.Request(origin+path,method='HEAD'),timeout=15): raise RuntimeError('Unexpected public access')
+                      except urllib.error.HTTPError as error:
+                          assert error.code in (403,404)
+                  print('ROUGE_SIGNED_WINDOWS_DOWNLOAD_AND_PRIVATE_ACCESS_PASS')
+              else:
+                  print('ROUGE_SIGNED_WINDOWS_MANIFEST_PASS')
+          except Exception as error:
+              print('Deployment verification:',type(error).__name__, file=sys.stderr)
+              sys.exit(1)
+          PY
+          python "$work/verify.py" "$work/public.json" full
+          echo "ROUGE_DEPLOYMENT_VERIFIED"
