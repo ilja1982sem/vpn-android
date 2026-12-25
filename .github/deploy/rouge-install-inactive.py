@@ -13,7 +13,7 @@ import sys
 import tempfile
 import uuid
 
-EXPECTED_SHA256 = "b88d49c89d9a7afdef2cd8494d999545c95fe6f2747e46f756e216767ef9289f"
+EXPECTED_SHA256 = "50ee600434dc5823c72eb9fd8907285dadb093dff99d7d4e86dc92fefb382c37"
 FILES = ["registry.py","activation.py","gateway.py","deploy.py","xray_sync.py","stats.py","personalize_android.py","install-services.sh","nginx-locations.conf","systemd/rouge-gateway.service","systemd/rouge-stats.service","systemd/rouge-stats.timer","test_activation.py","test_deploy.py","test_gateway.py","test_lifetime.py","test_personalize_android.py","test_registry.py","test_stats.py","test_xray_sync.py"]
 XRAY = "/usr/local/bin/xray"
 CONFIG = pathlib.Path("/usr/local/etc/xray/config.json")
@@ -49,7 +49,7 @@ def offline_test(root):
     # Imports are from the immutable, digest-checked bundle, in a root-only directory.
     sys.path.insert(0, str(root))
     from deploy import inspect_process, service_state
-    from xray_sync import candidate
+    from xray_sync import ADOPT_TAG, candidate
     state = service_state()
     inspect_process(CONFIG, XRAY, state)
     original = CONFIG.read_bytes()
@@ -60,14 +60,18 @@ def offline_test(root):
         raise RuntimeError("Expected exactly one VLESS listener on port 443")
     inbound = selected[0]
     tag = inbound.get("tag")
-    if not isinstance(tag, str) or not tag:
-        raise RuntimeError("Live VLESS listener needs an explicit tag; no changes made")
+    adopt = tag is None or tag == ""
+    if adopt:
+        tag = ADOPT_TAG
+        print("Untagged legacy listener: assigning a tag only to the offline candidate", flush=True)
+    elif not isinstance(tag, str):
+        raise RuntimeError("Unexpected VLESS tag type")
     clients = copy.deepcopy(inbound["settings"]["clients"])
     if not clients:
         raise RuntimeError("No existing clients")
     print("Live VLESS listener and existing clients verified:", len(clients), flush=True)
     rows = [{"id": n, "vpn_uuid": str(uuid.uuid4()), "revoked": None} for n in (1, 2)]
-    added = candidate(config, rows, tag)
+    added = candidate(config, rows, tag, adopt_untagged=adopt)
     rows[0]["revoked"] = "synthetic-revocation"
     revoked = candidate(added, rows, tag)
     def users(value):

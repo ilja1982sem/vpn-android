@@ -17,12 +17,12 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/gpt/individual-vpn-20261223'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     environment: production
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4fd5e30db8fafb6916ab42da300f2f066fd756fb
+          ref: f75808886e8b5c507dc224cf3eb0541236a746c5
           persist-credentials: false
       - name: Assemble exactly the approved installation bundle
         run: |
@@ -32,8 +32,13 @@ jobs:
           files = ["registry.py","activation.py","gateway.py","deploy.py","xray_sync.py","stats.py","personalize_android.py","install-services.sh","nginx-locations.conf","systemd/rouge-gateway.service","systemd/rouge-stats.service","systemd/rouge-stats.timer","test_activation.py","test_deploy.py","test_gateway.py","test_lifetime.py","test_personalize_android.py","test_registry.py","test_stats.py","test_xray_sync.py"]
           data = json.dumps({n: base64.b64encode((root/n).read_bytes()).decode('ascii')
                              for n in files}, sort_keys=True, separators=(',', ':')).encode('ascii')
-          assert hashlib.sha256(data).hexdigest() == 'b88d49c89d9a7afdef2cd8494d999545c95fe6f2747e46f756e216767ef9289f'
+          assert hashlib.sha256(data).hexdigest() == '50ee600434dc5823c72eb9fd8907285dadb093dff99d7d4e86dc92fefb382c37'
           pathlib.Path(os.environ['RUNNER_TEMP'], 'rouge-prepare.json').write_bytes(data)
+          stage = ['registry.py', 'xray_sync.py', 'test_registry.py', 'test_xray_sync.py', 'test_xray_local.py']
+          data = json.dumps({n: base64.b64encode((root/n).read_bytes()).decode('ascii') for n in stage},
+                            sort_keys=True, separators=(',', ':')).encode('ascii')
+          assert hashlib.sha256(data).hexdigest() == 'cc5aae5446d38ef322aab519bddc7ecdc25320e12086978c4fe4e5ea82ba0e8d'
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'rouge-stage-v2.json').write_bytes(data)
           PY
       - name: Validate live configuration offline and install inactive services
         shell: bash
@@ -70,7 +75,7 @@ jobs:
           ready=false
           deadline=$((SECONDS + 120))
           while (( SECONDS < deadline )); do
-            response="$(timeout 15s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-ready-v1 </dev/null 2>/dev/null || true)"
+            response="$(timeout 15s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-ready-v2 </dev/null 2>/dev/null || true)"
             if [[ "$response" == 'ROUGE_PREPARE_READY' ]]; then
               ready=true
               break
@@ -81,7 +86,10 @@ jobs:
             echo "::error::Preparation gate not installed yet; retry this job after setup"
             exit 1
           fi
-          timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-v1 \
+          timeout 150s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-stage-v2 \
+            < "$RUNNER_TEMP/rouge-stage-v2.json" | tee "$work/stage-output"
+          grep -qx 'ROUGE_STAGE_PASS' "$work/stage-output"
+          timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-prepare-v2 \
             < "$RUNNER_TEMP/rouge-prepare.json" | tee "$work/output"
           grep -qx 'ROUGE_PREPARE_PASS' "$work/output"
           echo "PASS: real config validated offline, new services inactive, existing Xray unchanged."

@@ -13,19 +13,20 @@ import sys
 import tempfile
 from pathlib import Path
 
-DIGEST = "acaa08b47ccaf2b51710e67bb652b62c9ffa076c5fc59e5659046a6cf5fae706"
+DIGEST_V1 = "acaa08b47ccaf2b51710e67bb652b62c9ffa076c5fc59e5659046a6cf5fae706"
+DIGEST_V2 = "cc5aae5446d38ef322aab519bddc7ecdc25320e12086978c4fe4e5ea82ba0e8d"
 FILES = {"registry.py", "xray_sync.py", "test_registry.py",
          "test_xray_sync.py", "test_xray_local.py"}
 ROOT = Path("/var/lib/rouge-stage")
 XRAY = "/usr/local/bin/xray"
 
-def stage():
+def stage(expected_digest):
     # Bound input and time. The exact reviewed bundle is authorized, not
     # a commit chosen by the remote caller. Never execute arbitrary uploads.
     signal.alarm(30)
     raw = sys.stdin.buffer.read(128 * 1024 + 1)
     signal.alarm(0)
-    if len(raw) > 128 * 1024 or hashlib.sha256(raw).hexdigest() != DIGEST:
+    if len(raw) > 128 * 1024 or hashlib.sha256(raw).hexdigest() != expected_digest:
         raise ValueError("Bundle digest does not match approved staging code")
     data = json.loads(raw)
     if set(data) != FILES:
@@ -68,10 +69,10 @@ def main():
     if command == "rouge-stage-ready-v1":
         print("ROUGE_STAGE_READY")
         return 0
-    if command == "rouge-stage-v1":
-        stage()
+    if command in ("rouge-stage-v1", "rouge-stage-v2"):
+        stage(DIGEST_V2 if command.endswith("v2") else DIGEST_V1)
         return 0
-    if command == "rouge-prepare-ready-v1":
+    if command == "rouge-prepare-ready-v2":
         helper = "/usr/local/sbin/rouge-install-inactive"
         if os.access(helper, os.X_OK) and subprocess.run(
                 ["/usr/bin/sudo", "-n", "-l", helper],
@@ -79,7 +80,7 @@ def main():
             print("ROUGE_PREPARE_READY")
             return 0
         return 1
-    if command == "rouge-prepare-v1":
+    if command == "rouge-prepare-v2":
         # Only the root-owned, digest-pinned first-install helper may use sudo.
         return subprocess.call(["/usr/bin/sudo", "-n", "/usr/local/sbin/rouge-install-inactive"])
     print("Command not allowed", file=sys.stderr)
