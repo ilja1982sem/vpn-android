@@ -1,0 +1,188 @@
+name: Rouge release candidate packaging (no credentials)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['gpt/individual-vpn-20261223']
+    paths: ['.github/workflows/rouge-release-candidate.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rouge-release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: AndroidLibXrayLite/go.mod
+          cache: false
+      - name: Build exact checked-out native submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'ndk;30.0.16248370'
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = "$(git ls-tree HEAD AndroidLibXrayLite | awk '{print $3}')"
+          test "$(git -C hev-socks5-tunnel rev-parse HEAD)" = "$(git ls-tree HEAD hev-socks5-tunnel | awk '{print $3}')"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/. V2rayNG/app/libs/
+          cd AndroidLibXrayLite
+          version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          go install "golang.org/x/mobile/cmd/gomobile@$version" "golang.org/x/mobile/cmd/gobind@$version"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          go mod download
+          gomobile bind -v -target=android -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../V2rayNG/app/libs/libv2ray.aar ./
+      - name: Bundle geo databases
+        run: bash scripts/install-geo-assets.sh
+      - name: Prepare credential-free release transport template
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib
+          profile = json.loads(pathlib.Path("rouge-individual/win/profile.json").read_text())
+          server = profile["outbounds"][0]["settings"]["vnext"][0]
+          assert server["address"] == "192.0.2.1"
+          assert server["users"] == [{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]
+          server["address"] = "5.10.223.24"
+          profile["outbounds"][0]["streamSettings"]["tlsSettings"]["serverName"] = "5.10.223.24"
+          assets = pathlib.Path("V2rayNG/app/src/main/assets")
+          for name in ("managed-profile.json", "rouge-individual-v1.txt", "rouge-release-url.txt", "managed-update-url.txt"):
+              assert not (assets/name).exists(), name
+          assert (assets/"rouge-personal-capable-v1.txt").read_bytes() == b"1\n"
+          (assets/"managed-profile.json").write_text(json.dumps(profile, separators=(",",":")))
+          PY
+      - name: Build unsigned production-mode APK templates
+        working-directory: V2rayNG
+        run: bash gradlew :app:assemblePlaystoreRelease --no-daemon
+      - name: Validate release packaging and disposable signing/personalization
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, sys, tempfile, uuid, zipfile
+          sys.path.insert(0,"rouge-individual/server")
+          from personalize_android import ASSET, MARKER, CAPABLE, rewrite, cert
+          apks = sorted(pathlib.Path("V2rayNG/app/build/outputs/apk/playstore/release").glob("*.apk"))
+          assert len(apks) == 5, [a.name for a in apks]
+          allowed = {"armeabi-v7a","arm64-v8a","x86","x86_64"}
+          seen = set()
+          for apk in apks:
+              badging = subprocess.check_output(["aapt2","dump","badging",str(apk)],text=True)
+              assert "package: name='net.mariweb.vpn'" in badging
+              assert "versionCode='4000758'" in badging and "versionName='2.3.18'" in badging
+              assert subprocess.run(["apksigner","verify",str(apk)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode != 0
+              with zipfile.ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+                  assert CAPABLE in names and archive.read(CAPABLE) == b"1\n"
+                  assert MARKER not in names and "assets/rouge-release-url.txt" not in names
+                  profile = json.loads(archive.read(ASSET))
+                  server = profile["outbounds"][0]["settings"]["vnext"][0]
+                  assert server["address"] == "5.10.223.24"
+                  assert server["users"] == [{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]
+                  for abi in allowed:
+                      if f"lib/{abi}/libgojni.so" in names:
+                          for lib in ("libhev-socks5-tunnel.so","libhevsockstun.so"):
+                              assert f"lib/{abi}/{lib}" in names
+                          seen.add(abi)
+              print("Validated unsigned template:",apk.name)
+          assert seen == allowed
+          template = next(a for a in apks if "arm64-v8a" in a.name)
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as d:
+              d = pathlib.Path(d)
+              key = d/"disposable.jks"
+              subprocess.run(["keytool","-genkeypair","-keystore",str(key),"-storepass","temporary-test","-keypass","temporary-test","-alias","test","-keyalg","RSA","-keysize","2048","-validity","2","-dname","CN=Disposable CI"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              def sign(src,name):
+                  aligned,signed=d/(name+"-aligned.apk"),d/(name+".apk")
+                  subprocess.run(["zipalign","-P","16","-f","4",str(src),str(aligned)],check=True)
+                  subprocess.run(["apksigner","sign","--ks",str(key),"--ks-key-alias","test","--ks-pass","pass:temporary-test","--key-pass","pass:temporary-test","--out",str(signed),str(aligned)],check=True)
+                  subprocess.run(["zipalign","-c","-P","16","4",str(signed)],check=True)
+                  return signed
+              signed = sign(template,"template")
+              raw = d/"personal.raw.apk"
+              identity = str(uuid.uuid4())
+              rewrite(signed,raw,identity)
+              personal = sign(raw,"personal")
+              assert cert(signed)==cert(personal)
+              with zipfile.ZipFile(personal) as archive:
+                  assert archive.read(MARKER)==b"1\n"
+                  assert json.loads(archive.read(ASSET))["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"]==identity
+          print("Disposable release signature and personal APK verification passed; temporary key deleted.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-2.3.18-unsigned-no-vpn-credentials
+          path: V2rayNG/app/build/outputs/apk/playstore/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Run existing Windows tests with synthetic profile
+        working-directory: rouge-individual/win
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profile = Get-Content profile.json -Raw | ConvertFrom-Json
+          if ($profile.outbounds[0].settings.vnext[0].address -ne '192.0.2.1') { throw 'Synthetic profile expected' }
+          go build -trimpath -ldflags '-s -w -H windowsgui' -o installer/payload.exe .
+          if ($LASTEXITCODE) { throw 'GUI build failed' }
+          go test -count=1 -v ./...
+          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+      - name: Package actual transport with placeholder identity, no update signing key
+        working-directory: rouge-individual/win
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profile = Get-Content profile.json -Raw | ConvertFrom-Json
+          $server = $profile.outbounds[0].settings.vnext[0]
+          if ($server.users.Count -ne 1 -or $server.users[0].id -ne '00000000-0000-4000-8000-000000000001') { throw 'No real VPN identities allowed' }
+          $server.address = '5.10.223.24'
+          $profile.outbounds[0].streamSettings.tlsSettings.serverName = '5.10.223.24'
+          [IO.File]::WriteAllText((Join-Path $PWD 'profile.json'), ($profile | ConvertTo-Json -Depth 30 -Compress), [Text.UTF8Encoding]::new($false))
+          go build -trimpath -ldflags '-s -w -H windowsgui' -o installer/payload.exe .
+          if ($LASTEXITCODE) { throw 'GUI build failed' }
+          $dest = "$env:RUNNER_TEMP\Rouge-VPN-Setup-activation-template.exe"
+          go build -trimpath -ldflags '-s -w -H windowsgui' -o $dest ./installer
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+          if ((Get-Item $dest).Length -le 0) { throw 'Installer is empty' }
+          Get-FileHash $dest -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-0.3.8-activation-template-no-vpn-credentials
+          path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
+          if-no-files-found: error
+          retention-days: 7
