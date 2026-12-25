@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Restricted root release controller. No arbitrary commands, paths or source uploads."""
 import base64, fcntl, hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, sys
-import tempfile, time, urllib.request, uuid, zipfile, socket
+import tempfile, time, urllib.request, uuid, zipfile, socket, traceback
 from pathlib import Path
 
 BASE=Path('/var/lib/rouge-release')
@@ -105,8 +105,8 @@ def receive(kind):
             if kind=='android':
                 info=validate_android(tmp)
             else:
-                data=tmp.read_bytes(); meta=public()
-                if not data.startswith(b'MZ') or not all(v.encode() in data for v in meta.values()) or PLACEHOLDER.encode() not in data:
+                data=tmp.read_bytes(); signing_metadata=public()
+                if not data.startswith(b'MZ') or not all(v.encode() in data for v in signing_metadata.values()) or PLACEHOLDER.encode() not in data:
                     raise ValueError('Windows installer missing approved personal update metadata')
             os.replace(tmp,dest)
             if meta is not None: write_private(BASE/'windows-version.json',json.dumps(meta).encode())
@@ -215,6 +215,7 @@ def activate():
     live_probe(existing[0]['id'])
     print('ROUGE_LEGACY_BASELINE_PASS',flush=True)
     env,fingerprint=sign_template()
+    print('ROUGE_ANDROID_TEMPLATE_SIGNED',flush=True)
     os.environ.update({k:v for k,v in env.items() if k.startswith('ROUGE_')})
     new_nginx=apply_nginx_include(nginx_original)
     users=[]; modified_nginx=False; deployed=False; nginx_reloaded=False; published=[]
@@ -230,12 +231,14 @@ def activate():
             for identifier,token,key in users:
                 publish_release(BASE/'signed-template.apk',stage,identifier,key,SIGN/'android.p12','rouge-personal')
             windows_release(stage);web_permissions(stage)
+            print('ROUGE_PILOT_INSTALLERS_SIGNED',flush=True)
             if INCLUDE.exists(): raise RuntimeError('Personal nginx include already exists')
             shutil.copyfile(APP/'nginx-locations.conf',INCLUDE)
             INCLUDE.chmod(0o644)
             modified_nginx=True
             atomic(NGINX,new_nginx,NGINX.stat())
             run(['nginx','-t'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            print('ROUGE_NGINX_CONFIG_PASS',flush=True)
             # Approval is consumed even if a subsequent operation fails.
             flag.unlink()
             run([sys.executable,APP/'deploy.py','--db',DB,'--config',XRAY,'--tag',tag,*args],timeout=160)
@@ -346,5 +349,6 @@ if __name__=='__main__':
     try: main()
     except Exception as error:
         # No tokens, profile, signing password or private exception messages in Actions logs.
-        print('Rouge release stopped:',type(error).__name__,file=sys.stderr)
+        frame=traceback.extract_tb(error.__traceback__)[-1]
+        print('Rouge release stopped:',type(error).__name__,Path(frame.filename).name,frame.lineno,file=sys.stderr)
         sys.exit(1)
