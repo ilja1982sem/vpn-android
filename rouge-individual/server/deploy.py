@@ -81,6 +81,24 @@ def verify_running(path, binary, expected, before):
         raise RuntimeError('Xray changed during readiness check')
     return generation
 
+def wait_for_running(path, binary, expected, before, *, timeout=20):
+    """Type=simple may report running before exec; wait for the full strict check."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if path.read_bytes() != expected:
+            raise RuntimeError('Xray config changed during deployment')
+        try:
+            return verify_running(path, binary, expected, before)
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
+            # Never accept a mismatched process, config, generation or API. A
+            # transient failure while systemd is starting the service is retried.
+            if path.read_bytes() != expected:
+                raise RuntimeError('Xray config changed during deployment') from error
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError('Xray did not become ready after restart') from error
+            time.sleep(min(.25,remaining))
+
 def apply(db, path, tag, validate, restart_and_verify, *, adopt_untagged=False):
     schema(db)
     db.commit()
@@ -159,7 +177,7 @@ def main():
     def restart(expected):
         before = service_state().get('InvocationID', '')
         subprocess.run(['systemctl', 'restart', 'xray'], check=True, timeout=30)
-        return verify_running(path, binary, expected, before)
+        return wait_for_running(path, binary, expected, before)
     with open(a.db + '.deploy.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Refuse to restart an unrelated service or a multi-file configuration.

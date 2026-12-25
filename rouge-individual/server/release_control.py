@@ -192,7 +192,7 @@ def apply_nginx_include(original):
 
 def activate():
     from registry import connect, create
-    from deploy import atomic, service_state, verify_running
+    from deploy import atomic, service_state, wait_for_running
     from xray_sync import ADOPT_TAG
     from personalize_android import publish_release
     flag=BASE/'approve-pilot'
@@ -241,7 +241,7 @@ def activate():
             print('ROUGE_NGINX_CONFIG_PASS',flush=True)
             # Approval is consumed even if a subsequent operation fails.
             flag.unlink()
-            run([sys.executable,APP/'deploy.py','--db',DB,'--config',XRAY,'--tag',tag,*args],timeout=160)
+            run([sys.executable,APP/'deploy.py','--db',DB,'--config',XRAY,'--tag',tag,*args],timeout=240)
             deployed=True
             actual=json.loads(XRAY.read_bytes())
             actual_clients=next(i['settings']['clients'] for i in actual['inbounds'] if i.get('tag')==tag)
@@ -279,7 +279,7 @@ def activate():
             before=service_state().get('InvocationID','')
             atomic(XRAY,original,XRAY.stat());run(['/usr/local/bin/xray','run','-test','-config',XRAY],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             run(['systemctl','restart','xray'],timeout=30)
-            verify_running(XRAY,'/usr/local/bin/xray',original,before)
+            wait_for_running(XRAY,'/usr/local/bin/xray',original,before)
         for target in published:
             if target.is_dir(): shutil.rmtree(target)
             else: target.unlink(missing_ok=True)

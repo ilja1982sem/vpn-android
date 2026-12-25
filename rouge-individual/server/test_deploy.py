@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from activation import activate, schema
-from deploy import apply, one_config_argument, verify_running
+from deploy import apply, one_config_argument, verify_running, wait_for_running
 from registry import connect, create, now
 from xray_sync import ADOPT_TAG
 
@@ -134,6 +134,33 @@ class Deploy(unittest.TestCase):
         with patch('deploy.service_state', side_effect=[state, dict(state, MainPID='43')]), patch('deploy.inspect_process', return_value=GEN):
             with self.assertRaises(RuntimeError):
                 verify_running(self.path, '/fake/xray', expected, 'b'*32)
+
+    def test_restart_waits_for_xray_exec_and_stats_readiness(self):
+        expected = self.path.read_bytes()
+        before = 'b'*32
+        with patch('deploy.verify_running', side_effect=[
+                RuntimeError('Unexpected Xray executable'),
+                FileNotFoundError('process changed'),
+                RuntimeError('Stats not ready'),
+                GEN]) as verify, patch('deploy.time.sleep') as sleep:
+            self.assertEqual(wait_for_running(self.path, '/fake/xray', expected, before), GEN)
+            self.assertEqual(verify.call_count, 4)
+            self.assertEqual(sleep.call_count, 3)
+
+    def test_restart_refuses_persistent_wrong_executable(self):
+        expected = self.path.read_bytes()
+        with patch('deploy.verify_running', side_effect=RuntimeError('Unexpected Xray executable')), \
+                patch('deploy.time.monotonic', side_effect=[0, 0, 1, 21]), patch('deploy.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError,'Xray did not become ready'):
+                wait_for_running(self.path, '/fake/xray', expected, 'b'*32, timeout=20)
+
+    def test_restart_refuses_changed_config_without_retry(self):
+        expected = self.path.read_bytes()
+        self.path.write_bytes(b'{}')
+        with patch('deploy.verify_running') as verify:
+            with self.assertRaisesRegex(RuntimeError,'Xray config changed'):
+                wait_for_running(self.path, '/fake/xray', expected, 'b'*32)
+            verify.assert_not_called()
 
     def test_stats_api_required_for_candidate(self):
         self.apply(lambda expected: GEN)
