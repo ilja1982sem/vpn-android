@@ -81,7 +81,7 @@ def verify_running(path, binary, expected, before):
         raise RuntimeError('Xray changed during readiness check')
     return generation
 
-def apply(db, path, tag, validate, restart_and_verify):
+def apply(db, path, tag, validate, restart_and_verify, *, adopt_untagged=False):
     schema(db)
     db.commit()
     db.execute('BEGIN IMMEDIATE')
@@ -91,7 +91,7 @@ def apply(db, path, tag, validate, restart_and_verify):
         old = path.read_bytes()
         st = path.stat()
         rows = list(db.execute('SELECT * FROM users ORDER BY id'))
-        new = json.dumps(candidate(json.loads(old), rows, tag), indent=2).encode() + b'\n'
+        new = json.dumps(candidate(json.loads(old), rows, tag, adopt_untagged=adopt_untagged), indent=2).encode() + b'\n'
         with tempfile.TemporaryDirectory() as d:
             test = Path(d) / 'config.json'
             test.write_bytes(new)
@@ -148,6 +148,7 @@ def main():
     p.add_argument('--db', required=True)
     p.add_argument('--config', required=True)
     p.add_argument('--tag', required=True)
+    p.add_argument('--adopt-untagged', action='store_true')
     p.add_argument('--xray', default='/usr/local/bin/xray')
     a = p.parse_args()
     path = Path(a.config).resolve(strict=True)
@@ -174,7 +175,7 @@ def main():
         if any(i.get('tag') == STATS_TAG for i in current.get('inbounds', [])):
             collect(argparse.Namespace(db=a.db, xray=binary, endpoint='127.0.0.1:10085'))
         with connect(a.db) as db:
-            apply(db, path, a.tag, validate, restart)
+            apply(db, path, a.tag, validate, restart, adopt_untagged=a.adopt_untagged)
 
 if __name__ == '__main__':
     main()

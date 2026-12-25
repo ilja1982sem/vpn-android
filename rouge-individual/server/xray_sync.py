@@ -3,13 +3,36 @@ import argparse, copy, json, os, uuid
 from pathlib import Path
 from registry import connect
 PREFIX='rouge-rv-'
+ADOPT_TAG='rouge-vless-live'
 def identity(value):
     # Xray also accepts custom user strings; preserve those without rewriting.
     try: return str(uuid.UUID(value))
     except (ValueError, AttributeError, TypeError): return value
-def candidate(config, rows, tag):
+def candidate(config, rows, tag, *, adopt_untagged=False):
+    if not isinstance(tag, str) or not tag:
+        raise ValueError('An explicit target tag is required')
+    if adopt_untagged and tag != ADOPT_TAG:
+        raise ValueError('Legacy adoption requires the reserved Rouge VLESS tag')
     out=copy.deepcopy(config)
     matches=[i for i in out['inbounds'] if i.get('tag')==tag and i.get('protocol')=='vless']
+    if adopt_untagged:
+        # Only adopt the single legacy VLESS listener on the actual deployment
+        # port. Assign a tag to the candidate copy, never to the live file.
+        listeners=[i for i in out['inbounds'] if i.get('protocol')=='vless' and str(i.get('port'))=='443']
+        if len(listeners)!=1:
+            raise ValueError('Legacy adoption requires exactly one VLESS listener on port 443')
+        inbound=listeners[0]
+        if inbound.get('tag') not in (None, '', tag):
+            raise ValueError('Refusing to rename an existing VLESS inbound')
+        if any(i is not inbound and i.get('tag')==tag for i in out['inbounds']):
+            raise ValueError('Legacy adoption inbound tag collision')
+        if any(i.get('tag')==tag for i in out.get('outbounds', [])) or out.get('api', {}).get('tag')==tag:
+            raise ValueError('Legacy adoption tag collision')
+        if not matches:
+            inbound['tag']=tag
+            matches=[inbound]
+        elif matches!=[inbound]:
+            raise ValueError('Legacy adoption target mismatch')
     if len(matches)!=1: raise ValueError('Expected exactly one explicitly selected VLESS inbound')
     clients=matches[0]['settings']['clients']
     if not clients: raise ValueError('Refusing to operate without existing clients')
@@ -47,10 +70,10 @@ def candidate(config, rows, tag):
     return out
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--db',required=True);p.add_argument('--config',required=True);p.add_argument('--tag',required=True);p.add_argument('--output',required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--db',required=True);p.add_argument('--config',required=True);p.add_argument('--tag',required=True);p.add_argument('--output',required=True);p.add_argument('--adopt-untagged',action='store_true');a=p.parse_args()
     if Path(a.config).resolve()==Path(a.output).resolve(): raise SystemExit('Output must differ from live config')
     with connect(a.db) as db: rows=list(db.execute('SELECT * FROM users ORDER BY id'))
-    result=candidate(json.loads(Path(a.config).read_text()),rows,a.tag)
+    result=candidate(json.loads(Path(a.config).read_text()),rows,a.tag,adopt_untagged=a.adopt_untagged)
     fd=os.open(a.output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'w') as f: json.dump(result,f,indent=2);f.write('\n')
 if __name__=='__main__': main()

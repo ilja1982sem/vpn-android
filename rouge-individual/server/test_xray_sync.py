@@ -1,5 +1,5 @@
 import unittest, copy, uuid
-from xray_sync import candidate
+from xray_sync import ADOPT_TAG, candidate
 class Sync(unittest.TestCase):
  def setUp(self):
     self.legacy={'id':str(uuid.uuid4()),'email':'legacy','level':1}
@@ -31,4 +31,38 @@ class Sync(unittest.TestCase):
     self.legacy['id']='ABCDEF12-3456-4789-ABCD-EF1234567890'
     self.rows[0]['vpn_uuid']=self.legacy['id'].lower()
     self.assertRaises(ValueError,candidate,self.cfg,self.rows,'vpn')
+ def test_explicit_legacy_adoption_preserves_original_and_clients(self):
+     target=self.cfg['inbounds'][0]
+     del target['tag']
+     target['port']=443
+     original=copy.deepcopy(self.cfg)
+     with self.assertRaises(ValueError):
+         candidate(self.cfg,self.rows,ADOPT_TAG)
+     adopted=candidate(self.cfg,self.rows,ADOPT_TAG,adopt_untagged=True)
+     self.assertEqual(self.cfg,original)
+     self.assertEqual(adopted['inbounds'][0]['tag'],ADOPT_TAG)
+     self.assertEqual(adopted['inbounds'][0]['settings']['clients'][0],self.legacy)
+     self.assertEqual(candidate(adopted,self.rows,ADOPT_TAG,adopt_untagged=True),adopted)
+     self.rows[0]['revoked']='now'
+     revoked=candidate(adopted,self.rows,ADOPT_TAG)
+     self.assertEqual(revoked['inbounds'][0]['settings']['clients'],
+                      [self.legacy,{'id':self.rows[1]['vpn_uuid'],'email':'rouge-rv-2','level':0}])
+ def test_legacy_adoption_refuses_ambiguous_named_or_conflicting_listener(self):
+     target=self.cfg['inbounds'][0]
+     target['port']=443
+     with self.assertRaises(ValueError):
+         candidate(self.cfg,self.rows,ADOPT_TAG,adopt_untagged=True)
+     del target['tag']
+     for field in ('inbounds','outbounds'):
+         config=copy.deepcopy(self.cfg)
+         config.setdefault(field,[]).append({'tag':ADOPT_TAG,'protocol':'freedom'})
+         with self.assertRaises(ValueError):
+             candidate(config,self.rows,ADOPT_TAG,adopt_untagged=True)
+     config=copy.deepcopy(self.cfg)
+     config['inbounds'].append(copy.deepcopy(target))
+     with self.assertRaises(ValueError):
+         candidate(config,self.rows,ADOPT_TAG,adopt_untagged=True)
+     target['port']=8443
+     with self.assertRaises(ValueError):
+         candidate(self.cfg,self.rows,ADOPT_TAG,adopt_untagged=True)
 if __name__=='__main__': unittest.main()

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from activation import activate, schema
 from deploy import apply, one_config_argument, verify_running
 from registry import connect, create, now
+from xray_sync import ADOPT_TAG
 
 GEN = 'a' * 32
 
@@ -60,6 +61,28 @@ class Deploy(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT user_id FROM deployed').fetchone()[0], self.j)
         self.assertEqual(json.loads(self.path.read_text())['inbounds'][0]['settings']['clients'][0], self.legacy)
         self.assertIsNotNone(activate(self.db, self.other, 'windows'))
+
+    def test_untagged_migration_rollback_restores_exact_legacy_file(self):
+        original=json.loads(self.path.read_text())
+        inbound=original['inbounds'][0]
+        del inbound['tag']
+        inbound['port']=443
+        self.path.write_text(json.dumps(original))
+        old=self.path.read_bytes()
+        attempts=[]
+        def fail_once(expected):
+            attempts.append(expected)
+            if len(attempts)==1:
+                raise RuntimeError('restart failed')
+            return GEN
+        with self.assertRaises(RuntimeError):
+            apply(self.db,self.path,ADOPT_TAG,lambda p: json.loads(p.read_text()),fail_once,adopt_untagged=True)
+        self.assertEqual(self.path.read_bytes(),old)
+        self.assertEqual(attempts[-1],old)
+        apply(self.db,self.path,ADOPT_TAG,lambda p: json.loads(p.read_text()),lambda _: GEN,adopt_untagged=True)
+        migrated=json.loads(self.path.read_text())['inbounds'][0]
+        self.assertEqual(migrated['tag'],ADOPT_TAG)
+        self.assertEqual(migrated['settings']['clients'][0],self.legacy)
 
     def test_identical_config_still_requires_verified_restart(self):
         self.apply(lambda expected: GEN)
