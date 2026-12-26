@@ -440,8 +440,11 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			r := (*rect)(unsafe.Pointer(lp))
 			call(u, "SetWindowPos", h, 0, uintptr(r.left), uintptr(r.top), uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0x14)
 			if header != 0 && hwnd == h { rescaleControls() }
+			refreshTrayIcon()
 		}
 		return 0
+	case 0x001A, 0x007E: // WM_SETTINGCHANGE / WM_DISPLAYCHANGE
+		refreshTrayIcon()
 	case 0x0020: // WM_SETCURSOR, including messages forwarded by child BUTTON controls.
 		if lp&0xffff == 1 && wp != 0 && call(u, "GetParent", wp) == h && call(u, "IsWindowEnabled", wp) != 0 && call(u, "IsWindowVisible", wp) != 0 {
 			switch call(u, "GetDlgCtrlID", wp) {

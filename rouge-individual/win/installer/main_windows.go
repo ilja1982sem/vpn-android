@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"os"
@@ -42,6 +43,13 @@ func cmd(n string, a ...string) error {
 	return nil
 }
 
+// Explorer caches by icon location. A content-addressed filename ensures it
+// extracts the new artwork rather than reusing the old rouge.ico cache entry.
+func iconFilename(data []byte) string {
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("rouge-%x.ico", sum[:8])
+}
+
 const regkey = `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RougeVPN`
 
 func running() bool {
@@ -67,19 +75,39 @@ func write(path string, data []byte) error {
 }
 func shortcuts(dir string, remove bool) error {
 	// A fixed PowerShell command; paths are passed in environment variables, never interpolated into code.
-	script := `$ErrorActionPreference='Stop'; $p=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Rouge VPN.lnk'; $d=Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Rouge VPN.lnk'; foreach($l in @($p,$d)){ if($env:ROUGE_REMOVE -eq '1'){if(Test-Path -LiteralPath $l){Remove-Item -LiteralPath $l -Force}} else {$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=Join-Path $env:ROUGE_DIR 'RougeVPN.exe';$s.WorkingDirectory=$env:ROUGE_DIR;$s.IconLocation=(Join-Path $env:ROUGE_DIR 'rouge.ico')+',0';$s.Save()}}`
+	script := `$ErrorActionPreference='Stop'; $p=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Rouge VPN.lnk'; $d=Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Rouge VPN.lnk'; foreach($l in @($p,$d)){ if($env:ROUGE_REMOVE -eq '1'){if(Test-Path -LiteralPath $l){Remove-Item -LiteralPath $l -Force}} else {$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=Join-Path $env:ROUGE_DIR 'RougeVPN.exe';$s.WorkingDirectory=$env:ROUGE_DIR;$s.IconLocation=(Join-Path $env:ROUGE_DIR $env:ROUGE_ICON)+',0';$s.Save()}}`
 	p := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	p.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	v := "0"
 	if remove {
 		v = "1"
 	}
-	p.Env = append(os.Environ(), "ROUGE_DIR="+dir, "ROUGE_REMOVE="+v)
+	p.Env = append(os.Environ(), "ROUGE_DIR="+dir, "ROUGE_REMOVE="+v, "ROUGE_ICON="+iconFilename(icon))
 	b, e := p.CombinedOutput()
 	if e != nil {
 		return fmt.Errorf("Ярлыки: %w (%s)", e, strings.TrimSpace(string(b)))
 	}
+	if !remove {
+		notifyShortcutIcons(dir)
+	}
 	return nil
+}
+// In addition to changing the cache key, notify Explorer of the exact replaced
+// shortcuts (common Start menu and desktop). Do not clear the system icon cache.
+func notifyShortcutIcons(dir string) {
+	notify := func(path string) {
+		if p, err := syscall.UTF16PtrFromString(path); err == nil {
+			sh.NewProc("SHChangeNotify").Call(0x00002000, 0x0005, uintptr(unsafe.Pointer(p)), 0)
+		}
+	}
+	notify(filepath.Join(dir, "rouge.ico"))
+	for _, folder := range []uintptr{0x17, 0x19} {
+		var path [260]uint16
+		r, _, _ := sh.NewProc("SHGetFolderPathW").Call(0, folder, 0, 0, uintptr(unsafe.Pointer(&path[0])))
+		if r == 0 {
+			notify(filepath.Join(syscall.UTF16ToString(path[:]), "Rouge VPN.lnk"))
+		}
+	}
 }
 func reg(name, value string) error {
 	return cmd("reg.exe", "add", regkey, "/v", name, "/t", "REG_SZ", "/d", value, "/f", "/reg:64")
@@ -98,12 +126,12 @@ func install(dir, exe string) error {
 	for _, f := range []struct {
 		name string
 		data []byte
-	}{{"RougeVPN.exe", payload}, {"rouge.ico", icon}, {"Uninstall.exe", self}} {
+	}{{"RougeVPN.exe", payload}, {"rouge.ico", icon}, {iconFilename(icon), icon}, {"Uninstall.exe", self}} {
 		if e = write(filepath.Join(dir, f.name), f.data); e != nil {
 			return e
 		}
 	}
-	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.9 Pilot"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, "rouge.ico")}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
+	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.10 Pilot"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
 		if e = reg(r[0], r[1]); e != nil {
 			return e
 		}
@@ -125,7 +153,21 @@ func remove(dir string) error {
 			return e
 		}
 	}
-	for _, f := range []string{"RougeVPN.exe", "rouge.ico", "Uninstall.exe"} {
+	files := []string{"RougeVPN.exe", "rouge.ico", "Uninstall.exe"}
+	// Retain older content-addressed icons over upgrades (pinned shortcuts
+	// may refer to them), but remove our own exact filenames on uninstall.
+	matches, err := filepath.Glob(filepath.Join(dir, "rouge-*.ico"))
+	if err != nil { return err }
+	for _, path := range matches {
+		name := filepath.Base(path)
+		if len(name) != len("rouge-")+16+len(".ico") { continue }
+		valid := true
+		for _, c := range name[6:22] {
+			if !strings.ContainsRune("0123456789abcdef", c) { valid = false; break }
+		}
+		if valid { files = append(files, name) }
+	}
+	for _, f := range files {
 		p := filepath.Join(dir, f)
 		var e error
 		for i := 0; i < 20; i++ {
@@ -237,7 +279,7 @@ func main() {
 		c(k, "MoveFileExW", w(filepath.Dir(exe)), 0, 4)
 		return
 	}
-	if msg("Установить Rouge VPN 0.3.9 Pilot?\nПилотная версия для Windows 10/11 x64.", 0x24) != 6 {
+	if msg("Установить Rouge VPN 0.3.10 Pilot?\nПилотная версия для Windows 10/11 x64.", 0x24) != 6 {
 		return
 	}
 	token := activation.Token(exe)

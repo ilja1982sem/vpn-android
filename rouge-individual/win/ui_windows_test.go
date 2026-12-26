@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
+	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -72,9 +75,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.10"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.11"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.10" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.11" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -89,9 +92,49 @@ func TestRougeSettingsControls(t *testing.T) {
 }
 
 func TestRougeIconsAtCommonDPI(t *testing.T) {
-	fallback := call(u,"LoadIconW",0,32512)
-	for _, size := range []int{16,20,24,32,40,48,64,80,96,128,256} {
-		h:=loadIconAt(size)
-		if h==0 || h==fallback { t.Fatalf("Rouge icon failed at %d px",size) }
+	fallback := call(u, "LoadIconW", 0, 32512)
+	disk, err := os.ReadFile(filepath.Join("installer", "rouge.ico"))
+	if err != nil || !bytes.Equal(disk, iconBytes) {
+		t.Fatal("installer and app icons must be identical")
+	}
+	sizes := []int{16,20,24,28,32,36,40,48,56,60,64,72,80,96,128,256}
+	if len(iconBytes) < 6+16*len(sizes) || int(binary.LittleEndian.Uint16(iconBytes[4:6])) != len(sizes) {
+		t.Fatal("missing exact size variants")
+	}
+	for i, size := range sizes {
+		o := 6 + 16*i
+		encodedSize := int(iconBytes[o])
+		if encodedSize == 0 { encodedSize = 256 }
+		if encodedSize != size || iconBytes[o] != iconBytes[o+1] { t.Fatalf("wrong icon frame at %d px",size) }
+		n := int(binary.LittleEndian.Uint32(iconBytes[o+8:o+12]))
+		off := int(binary.LittleEndian.Uint32(iconBytes[o+12:o+16]))
+		if off < 6+16*len(sizes) || n < 8 || off > len(iconBytes) || n > len(iconBytes)-off { t.Fatal("bad icon bounds") }
+		raw := iconBytes[off:off+n]
+		if size == 256 {
+			if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) { t.Fatal("256px must be PNG") }
+		} else {
+			if len(raw) != 40+size*size*4+size*((size+31)/32)*4 ||
+				binary.LittleEndian.Uint32(raw[:4]) != 40 ||
+				int(binary.LittleEndian.Uint32(raw[4:8])) != size ||
+				int(binary.LittleEndian.Uint32(raw[8:12])) != size*2 ||
+				binary.LittleEndian.Uint16(raw[14:16]) != 32 {
+				t.Fatalf("invalid 32-bit DIB or mask at %d px",size)
+			}
+			partial, transparent, opaque := false, false, false
+			for i := 43; i < 40+size*size*4; i += 4 {
+				switch raw[i] { case 0: transparent = true; case 255: opaque = true; default: partial = true }
+			}
+			if !partial || !transparent || !opaque { t.Fatalf("no anti-aliased alpha at %d px",size) }
+		}
+		h := loadIconAt(size)
+		if h == 0 || h == fallback { t.Fatalf("native icon failed at %d px",size) }
+		path, err := filepath.Abs("rouge.ico")
+		if err != nil { t.Fatal(err) }
+		p, err := syscall.UTF16PtrFromString(path)
+		if err != nil { t.Fatal(err) }
+		// Native shell-compatible ICO file loading, not just embedded byte loading.
+		h, _, _ = u.NewProc("LoadImageW").Call(0, uintptr(unsafe.Pointer(p)), 1, uintptr(size), uintptr(size), 0x10)
+		if h == 0 { t.Fatalf("LoadImageW failed at %d px",size) }
+		call(u,"DestroyIcon",h)
 	}
 }

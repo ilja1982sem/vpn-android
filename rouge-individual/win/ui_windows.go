@@ -405,7 +405,7 @@ var trayReady bool
 var nid notifyIcon
 
 func addTray(h uintptr) {
-	nid = notifyIcon{size: uint32(unsafe.Sizeof(notifyIcon{})), hwnd: h, id: 1, flags: 7, callback: 0x8002, icon: loadIcon()}
+	nid = notifyIcon{size: uint32(unsafe.Sizeof(notifyIcon{})), hwnd: h, id: 1, flags: 7, callback: 0x8002, icon: loadIconAt(trayIconSize())}
 	copy(nid.tip[:], syscall.StringToUTF16("Rouge VPN"))
 	trayReady = call(shell, "Shell_NotifyIconW", 0, uintptr(unsafe.Pointer(&nid))) != 0
 }
@@ -472,7 +472,36 @@ func loadIconAt(want int) uintptr {
 	appIcons[want]=h
 	return h
 }
-func loadIcon() uintptr { return loadIconAt(px(16)) }
+// Tray scale belongs to Explorer's taskbar monitor, not the VPN window's
+// monitor. Use its small-icon system metric and fall back on older systems.
+func trayIconSize() int {
+	dpiForWindow := u.NewProc("GetDpiForWindow")
+	metricForDPI := u.NewProc("GetSystemMetricsForDpi")
+	if dpiForWindow.Find() == nil && metricForDPI.Find() == nil {
+		if tray := call(u, "FindWindowW", w("Shell_TrayWnd"), 0); tray != 0 {
+			if dpi, _, _ := dpiForWindow.Call(tray); dpi >= 96 && dpi <= 480 {
+				if size, _, _ := metricForDPI.Call(49, dpi); size >= 12 && size <= 128 {
+					return int(size)
+				}
+			}
+		}
+	}
+	if size := call(u, "GetSystemMetrics", 49); size >= 12 && size <= 128 {
+		return int(size)
+	}
+	return px(16)
+}
+func refreshTrayIcon() {
+	if !trayReady { return }
+	h := loadIconAt(trayIconSize())
+	if h == nid.icon { return }
+	next := nid
+	next.icon = h
+	next.flags = 2 // NIF_ICON: preserve the existing callback and tooltip.
+	if call(shell, "Shell_NotifyIconW", 1, uintptr(unsafe.Pointer(&next))) != 0 {
+		nid.icon = h
+	}
+}
 
 var hotControl uintptr
 var keyboardFocus bool

@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tested_commit: ${{ steps.verify.outputs.tested_commit }}
+      windows_only: ${{ steps.verify.outputs.windows_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,8 +29,32 @@ jobs:
       - name: Require independent tests on this exact source
         id: verify
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # The deployed 2.3.19 Android source is unchanged in the Windows
+          # icon patch. Only skip it if the exact previously tested/deployed
+          # baseline and narrow patch scope can be proved.
+          baseline=d046da853554ee2a7e77dae21476530d23fc64bb
+          windows_only=false
+          if git merge-base --is-ancestor "$baseline" HEAD; then
+            windows_only=true
+            while IFS= read -r path; do
+              case "$path" in
+                .github/workflows/rouge-release-candidate.yml|rouge-individual/win/core.go|rouge-individual/win/update.go|rouge-individual/win/main_windows.go|rouge-individual/win/ui_windows.go|rouge-individual/win/ui_windows_test.go|rouge-individual/win/rouge.ico|rouge-individual/win/rouge-icon.svg|rouge-individual/win/render_icon.py|rouge-individual/win/installer/main_windows.go|rouge-individual/win/installer/icon_windows_test.go|rouge-individual/win/installer/rouge.ico) ;;
+                *) windows_only=false ;;
+              esac
+            done < <(git diff --name-only --no-renames "$baseline" HEAD)
+          fi
+          if [[ "$windows_only" == true ]]; then
+            for run in 51845199845 51845199839; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_sha+" "+.conclusion' | grep -Fx "$baseline success"
+            done
+            echo "Windows-only icon patch: retain the tested and deployed Android 2.3.19 release."
+          fi
+          echo "windows_only=$windows_only" >> "$GITHUB_OUTPUT"
 
   keys:
     runs-on: ubuntu-24.04
@@ -88,6 +113,7 @@ jobs:
 
   android:
     needs: source
+    if: needs.source.outputs.windows_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -267,7 +293,7 @@ jobs:
           Get-FileHash $dest -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-0.3.9-activation-template-no-vpn-credentials
+          name: windows-0.3.10-activation-template-no-vpn-credentials
           path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
           if-no-files-found: error
           retention-days: 7
@@ -275,6 +301,7 @@ jobs:
 
   pilot:
     needs: [android, windows, keys, source]
+    if: ${{ always() && needs.source.result == 'success' && needs.keys.result == 'success' && needs.windows.result == 'success' && (needs.android.result == 'success' || (needs.source.outputs.windows_only == 'true' && needs.android.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: production
@@ -283,14 +310,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TESTED_COMMIT: ${{ needs.source.outputs.tested_commit }}
+          WINDOWS_ONLY: ${{ needs.source.outputs.windows_only }}
         run: |
           set -euo pipefail
           [[ "$TESTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
           deadline=$((SECONDS + 2200))
           while (( SECONDS < deadline )); do
-            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$TESTED_COMMIT&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .status+":" + (.conclusion // "")' | head -1)"
+            if [[ "$WINDOWS_ONLY" == true ]]; then
+              run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$TESTED_COMMIT&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .id' | head -1)"
+              if [[ -n "$run" ]]; then
+                result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name=="windows" or .name=="server")] | if length==2 and all(.[]; .conclusion=="success") then "completed:success" elif any(.[]; .status=="completed" and .conclusion!="success") then "completed:failure" else "pending" end')"
+              else
+                result=pending
+              fi
+            else
+              result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$TESTED_COMMIT&event=push" --jq '.workflow_runs[] | select(.name=="Rouge individual candidate checks") | .status+":" + (.conclusion // "")' | head -1)"
+            fi
             if [[ "$result" == "completed:success" ]]; then
-              echo "All independent candidate checks passed"
+              echo "Required independent candidate checks passed"
               break
             fi
             if [[ "$result" == completed:* ]]; then echo "::error::Independent checks failed"; exit 1; fi
@@ -298,16 +335,18 @@ jobs:
           done
           [[ "$result" == "completed:success" ]]
       - uses: actions/download-artifact@v4
+        if: needs.source.outputs.windows_only != 'true'
         with:
           name: android-2.3.19-unsigned-no-vpn-credentials
           path: release/android
       - uses: actions/download-artifact@v4
         with:
-          name: windows-0.3.9-activation-template-no-vpn-credentials
+          name: windows-0.3.10-activation-template-no-vpn-credentials
           path: release/windows
       - name: Stage artifacts on VPS and activate only the root-approved pilot
         shell: bash
         env:
+          WINDOWS_ONLY: ${{ needs.source.outputs.windows_only }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -331,12 +370,14 @@ jobs:
                 -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
                 -o ConnectTimeout=10 -o ConnectionAttempts=1 -o PasswordAuthentication=no
                 -o KbdInteractiveAuthentication=no -o ClearAllForwardings=yes -o LogLevel=ERROR)
-          mapfile -t apks < <(find release/android -name '*universal.apk' -type f)
-          [[ "${#apks[@]}" -eq 1 ]]
           win=release/windows/Rouge-VPN-Setup-activation-template.exe
           test -f "$win"
-          timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
-          { printf '%s\n' '{"versionCode":309,"versionName":"0.3.9"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
+          if [[ "$WINDOWS_ONLY" != true ]]; then
+            mapfile -t apks < <(find release/android -name '*universal.apk' -type f)
+            [[ "${#apks[@]}" -eq 1 ]]
+            timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
+          fi
+          { printf '%s\n' '{"versionCode":310,"versionName":"0.3.10"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
           timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null | tee "$work/activation.log"
           grep -Fx "ROUGE_PERSONAL_UPDATES_PASS; no Xray restart" "$work/activation.log"
           echo "Personal updates published. Existing download links are unchanged."
