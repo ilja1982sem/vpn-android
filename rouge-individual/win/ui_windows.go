@@ -331,15 +331,6 @@ func settingsBorder(id uint32, p colors) (uintptr, int) {
 	return p.line, 1
 }
 
-func logoOutline(p colors) uintptr {
-	// Blend a fine neutral frame into the existing background (COLORREF BGR).
-	var result uintptr
-	for _, shift := range []uint{0,8,16} {
-		result |= (((p.bg>>shift)&255)*3/4 + ((p.line>>shift)&255)/4) << shift
-	}
-	return result
-}
-
 func drawButton(d *drawItem) {
 	if d == nil {
 		return
@@ -354,12 +345,7 @@ func drawButton(d *drawItem) {
 	cx, cy := (r.left+r.right)/2, (r.top+r.bottom)/2
 	v := func(n int) int32 { return int32(px(n)) }
 	switch d.id {
-	case 130: // home logo: original multiresolution artwork, no glow or fill
-		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
-			inset := int32(px(1)*n)
-			glyphShape(h, rect{b.left+inset,b.top+inset,b.right-inset,b.bottom-inset},
-				logoOutline(p),p.bg,px(1)*n,false,px(20)*n)
-		})
+	case 130: // home logo: original multiresolution artwork, no surrounding decoration
 		size := px(60)
 		call(u, "DrawIconEx", dc, uintptr(cx-int32(size)/2), uintptr(cy-int32(size)/2), loadHeaderIcon(), uintptr(size), uintptr(size), 0, 0, 3)
 	case 101:

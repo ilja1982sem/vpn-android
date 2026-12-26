@@ -583,7 +583,7 @@ func makeFont(size int, weight uintptr) uintptr {
 func createRougeControls() {
 	// One centered home screen, with a single settings entry in the upper right.
 	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 312, 13, 36, 36, 112)
-	header = add("STATIC", "", 0xD, 151, 49, 68, 68, 130) // owner-drawn, 60px logo and fine outline
+	header = add("STATIC", "", 0xD, 151, 49, 68, 68, 130) // owner-drawn, 60px logo on the window background
 	title = add("STATIC", "Rouge VPN", 1, 15, 124, 340, 52, 0)
 	call(u, "SendMessageW", title, 0x30, brandFont, 1)
 	sub = add("STATIC", "Freedom in One Touch", 1, 15, 525, 340, 28, 0)

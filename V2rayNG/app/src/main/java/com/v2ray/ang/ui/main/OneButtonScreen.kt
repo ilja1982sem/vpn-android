@@ -65,7 +65,6 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
     val secondary = if (dark) Color(0xFFC2C2C5) else Color(0xFF64646B)
     val accent = if (dark) Color(0xFFE04A61) else Rouge
     val line = if (dark) Color(0xFF7B7B81) else Color(0xFF76767E)
-    val logoOutline = line.copy(alpha = 0.25f)
     val statusText = stringResource(when {
         preparing -> R.string.rouge_connecting
         !state.isRunning -> R.string.rouge_disconnected
@@ -171,7 +170,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
-                        Modifier.size(96.dp).border(1.dp, logoOutline, RoundedCornerShape(22.dp)),
+                        Modifier.size(96.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(painterResource(R.drawable.rouge_launcher), contentDescription = null,

@@ -180,7 +180,7 @@ func install(dir, exe string) error {
 			return e
 		}
 	}
-	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.14"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
+	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.15"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
 		if e = reg(r[0], r[1]); e != nil {
 			return e
 		}
@@ -328,7 +328,7 @@ func main() {
 		c(k, "MoveFileExW", w(filepath.Dir(exe)), 0, 4)
 		return
 	}
-	if msg("Установить Rouge VPN 0.3.14?\nWindows 10/11 x64.", 0x24) != 6 {
+	if msg("Установить Rouge VPN 0.3.15?\nWindows 10/11 x64.", 0x24) != 6 {
 		return
 	}
 	token := activation.Token(exe)

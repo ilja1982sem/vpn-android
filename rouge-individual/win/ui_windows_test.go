@@ -79,9 +79,11 @@ func TestRougeSettingsControls(t *testing.T) {
 		t.Fatal("service actions are not stacked above the version")
 	}
 	assertFlatSettings(t)
+	assertPlainHomeLogo(t)
 	click(126)
 	click(115)
 	assertFlatSettings(t)
+	assertPlainHomeLogo(t)
 	if settings.Full || settings.Dark {
 		t.Fatal("routing/theme selection did not change")
 	}
@@ -96,9 +98,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.15"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.16"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.15" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.16" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -126,7 +128,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	checkUpdateRequest = func(context.Context,string,bool)(*releaseManifest,error) {
 		attempts++
 		if attempts == 1 { return nil,errors.New("test manifest unavailable") }
-		return &releaseManifest{Code:versionCode+1,Name:"0.3.15"},nil
+		return &releaseManifest{Code:versionCode+1,Name:"0.3.16"},nil
 	}
 	drainResult := func() {
 		select {
@@ -144,13 +146,41 @@ func TestRougeSettingsControls(t *testing.T) {
 	}
 	click(121)
 	drainResult()
-	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.15" {
+	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.16" {
 		t.Fatal("retry did not expose the new version")
 	}
 	release = nil
 	refreshUI()
 	if visible(updateButton) || logicalControls[diagnostics].y != 445 {
 		t.Fatal("no empty update slot when the installed version is current")
+	}
+}
+
+// The home mark is centered on the window background, without an extra
+// frame or glow. Check actual native pixels in both themes.
+func assertPlainHomeLogo(t *testing.T) {
+	t.Helper()
+	p := palette()
+	dc := call(u, "GetDC", hwnd)
+	if dc == 0 { t.Fatal("native device context unavailable") }
+	defer call(u, "ReleaseDC", hwnd, dc)
+	mem := call(g, "CreateCompatibleDC", dc)
+	if mem == 0 { t.Fatal("native memory context unavailable") }
+	defer call(g, "DeleteDC", mem)
+	size := px(68)
+	bitmap := call(g, "CreateCompatibleBitmap", dc, uintptr(size), uintptr(size))
+	if bitmap == 0 { t.Fatal("native logo bitmap unavailable") }
+	defer call(g, "DeleteObject", bitmap)
+	old := call(g, "SelectObject", mem, bitmap)
+	defer call(g, "SelectObject", mem, old)
+	drawButton(&drawItem{id:130,hwnd:header,dc:mem,r:rect{0,0,int32(size),int32(size)}})
+	for _, pt := range [][2]int{{1,34},{2,34},{66,34},{34,1},{34,2},{34,66},{3,3}} {
+		if got := call(g,"GetPixel",mem,uintptr(px(pt[0])),uintptr(px(pt[1]))); got != p.bg {
+			t.Fatalf("unexpected decoration outside the logo at %v: %#x",pt,got)
+		}
+	}
+	if got := call(g,"GetPixel",mem,uintptr(px(34)),uintptr(px(34))); got == p.bg || got == 0xffffffff {
+		t.Fatal("home logo was not painted")
 	}
 }
 
