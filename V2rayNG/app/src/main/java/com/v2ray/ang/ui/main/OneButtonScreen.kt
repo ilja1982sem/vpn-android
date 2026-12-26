@@ -35,9 +35,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
@@ -107,7 +111,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
         }
         if (settingsOpen) {
             Column(
-                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                modifier = Modifier.weight(1f).widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(top = 20.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -153,6 +157,8 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
                     ) { mainViewModel.onAction(MainAction.RougeUpdate) }
                 }
             }
+            Text(stringResource(R.string.rouge_version, BuildConfig.VERSION_NAME), color = secondary,
+                modifier = Modifier.padding(vertical = 16.dp).testTag("rouge_version"), style = MaterialTheme.typography.bodySmall)
         } else {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
@@ -162,14 +168,26 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
                     Image(painterResource(R.drawable.rouge_launcher), contentDescription = null,
                         modifier = Modifier.size(72.dp))
                     Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.rouge_brand), color = foreground, style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.rouge_suffix), color = foreground, style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Medium)
+                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        // Double the standard 32sp headline, reducing it only when the screen is narrow.
+                        // Let the label wrap naturally at enlarged accessibility font scales.
+                        val brandSize = minOf(64f, maxWidth.value / 5.2f)
+                        val brand = stringResource(R.string.rouge_brand)
+                        val suffix = stringResource(R.string.rouge_suffix)
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(brand) }
+                                append(" ")
+                                withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(suffix) }
+                            },
+                            color = foreground,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = brandSize.sp, lineHeight = (brandSize * 1.18f).sp
+                            ),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().testTag("rouge_brand")
+                        )
                     }
-                    Text(stringResource(R.string.rouge_slogan), color = secondary, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(44.dp))
                     Text(statusText, color = if (healthy) {
                         if (dark) Color(0xFF72D7AF) else ConnectedGreen
@@ -199,8 +217,8 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
                     }
                 }
             }
-            Text(stringResource(R.string.rouge_version, BuildConfig.VERSION_NAME), color = secondary,
-                modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.rouge_slogan), color = secondary,
+                modifier = Modifier.padding(vertical = 16.dp).testTag("rouge_slogan"), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -37,9 +38,12 @@ func TestRougeSettingsControls(t *testing.T) {
 		call(u, "DestroyWindow", hwnd)
 		hwnd = 0
 	}()
-	font, headFont = makeFont(15, 400), makeFont(22, 600)
+	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(44, 600)
 	defer call(g, "DeleteObject", font)
-	defer call(g, "DeleteObject", headFont)
+	defer func() {
+		call(g, "DeleteObject", headFont)
+		call(g, "DeleteObject", brandFont)
+	}()
 	oldSettings, oldPrefsPath := settings, prefsPath
 	defer func() { settings, prefsPath = oldSettings, oldPrefsPath }()
 	settings = preferences{Full: true, Dark: true, Tray: true, Transport: "stream-one"}
@@ -47,7 +51,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	page, connected, busy, locked, release = 0, false, false, false, nil
 	createRougeControls()
 	defer func() { release, connected, locked, busy = nil, false, false, false }()
-	for _, h := range []uintptr{header, title, connect, navSettings, navHome, toggle, modeLabel, themeButton, lightThemeButton, diagnostics, updateButton, unlockButton} {
+	for _, h := range []uintptr{header, title, sub, settingsNote, connect, navSettings, navHome, toggle, modeLabel, themeButton, lightThemeButton, diagnostics, updateButton, unlockButton} {
 		if h == 0 {
 			t.Fatal("missing native control")
 		}
@@ -55,11 +59,17 @@ func TestRougeSettingsControls(t *testing.T) {
 	visible := func(h uintptr) bool { return call(u, "GetWindowLongW", h, ^uintptr(15))&0x10000000 != 0 }
 	click := func(id uintptr) { call(u, "SendMessageW", hwnd, 0x111, id, 0) }
 	apply()
-	if !visible(connect) || !visible(navSettings) || visible(toggle) || visible(updateButton) {
+	if !visible(connect) || !visible(navSettings) || !visible(sub) || visible(settingsNote) || visible(toggle) || visible(updateButton) {
 		t.Fatal("home must show only connection and settings controls")
 	}
+	if currentButtonText(sub) != "Freedom in One Touch" || currentButtonText(settingsNote) != "Версия "+version || strings.Contains(strings.ToLower(version), "pilot") {
+		t.Fatal("slogan or plain version mismatch")
+	}
+	if logicalControls[sub].y != logicalControls[settingsNote].y || logicalControls[title].height < 44 || call(u, "SendMessageW", title, 0x31, 0, 0) != brandFont || call(u, "SendMessageW", settingsTitle, 0x31, 0, 0) != headFont {
+		t.Fatal("brand font or footer layout mismatch")
+	}
 	click(112)
-	if visible(connect) || !visible(toggle) || !visible(modeLabel) || !visible(diagnostics) || !visible(updateButton) || visible(unlockButton) {
+	if visible(sub) || !visible(settingsNote) || visible(connect) || !visible(toggle) || !visible(modeLabel) || !visible(diagnostics) || !visible(updateButton) || visible(unlockButton) {
 		t.Fatal("settings panel visibility mismatch")
 	}
 	if currentButtonText(updateButton)!="Обновление по персональной ссылке" {
@@ -81,9 +91,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.12"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.13"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.12" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.13" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -92,7 +102,7 @@ func TestRougeSettingsControls(t *testing.T) {
 		t.Fatal("emergency recovery or update lock missing")
 	}
 	click(110)
-	if !visible(connect) || visible(unlockButton) || visible(updateButton) {
+	if !visible(connect) || !visible(sub) || visible(settingsNote) || visible(unlockButton) || visible(updateButton) {
 		t.Fatal("close settings did not return to home")
 	}
 	// The actual menu event starts a check even if the app has been running
@@ -108,7 +118,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	checkUpdateRequest = func(context.Context,string,bool)(*releaseManifest,error) {
 		attempts++
 		if attempts == 1 { return nil,errors.New("test manifest unavailable") }
-		return &releaseManifest{Code:versionCode+1,Name:"0.3.12"},nil
+		return &releaseManifest{Code:versionCode+1,Name:"0.3.13"},nil
 	}
 	drainResult := func() {
 		select {
@@ -126,7 +136,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	}
 	click(121)
 	drainResult()
-	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.12" {
+	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.13" {
 		t.Fatal("retry did not expose the new version")
 	}
 }

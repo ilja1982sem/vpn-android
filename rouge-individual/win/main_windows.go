@@ -67,7 +67,7 @@ type wndclass struct {
 }
 
 var hwnd, title, sub, status, connect, diagnostics, output, browser uintptr
-var font, headFont uintptr
+var font, headFont, brandFont uintptr
 var busy, connected, locked bool
 var jobHandle uintptr
 var transportButton uintptr
@@ -419,12 +419,12 @@ func add(class, caption string, style uint32, x, y, cx, cy int, id uintptr) uint
 	return h
 }
 func rescaleControls() {
-	oldFont, oldHead := font, headFont
-	font, headFont = makeFont(15, 400), makeFont(22, 600)
+	oldFont, oldHead, oldBrand := font, headFont, brandFont
+	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(44, 600)
 	for h, b := range logicalControls {
 		call(u, "SetWindowPos", h, 0, uintptr(px(b.x)), uintptr(px(b.y)), uintptr(px(b.width)), uintptr(px(b.height)), 0x14)
 		f := font
-		if h == title || h == settingsTitle { f = headFont }
+		if h == title { f = brandFont } else if h == settingsTitle { f = headFont }
 		call(u, "SendMessageW", h, 0x30, f, 1)
 	}
 	call(u, "SendMessageW", header, 0x170, loadIconAt(px(40)), 0)
@@ -432,6 +432,7 @@ func rescaleControls() {
 	call(u, "SendMessageW", hwnd, 0x80, 1, loadIconAt(px(32)))
 	call(g, "DeleteObject", oldFont)
 	call(g, "DeleteObject", oldHead)
+	call(g, "DeleteObject", oldBrand)
 	call(u, "RedrawWindow", hwnd, 0, 0, 0x0485)
 }
 func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
@@ -584,9 +585,9 @@ func createRougeControls() {
 	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 312, 13, 36, 36, 112)
 	header = add("STATIC", "", 3|0x200, 165, 65, 40, 40, 0)
 	call(u, "SendMessageW", header, 0x170, loadHeaderIcon(), 0)
-	title = add("STATIC", "rouge vpn", 1, 15, 119, 340, 30, 0)
-	call(u, "SendMessageW", title, 0x30, headFont, 1)
-	sub = add("STATIC", "Freedom in one touch.", 1, 15, 155, 340, 22, 0)
+	title = add("STATIC", "rouge vpn", 1, 15, 119, 340, 62, 0)
+	call(u, "SendMessageW", title, 0x30, brandFont, 1)
+	sub = add("STATIC", "Freedom in One Touch", 1, 15, 525, 340, 28, 0)
 	status = add("STATIC", "VPN отключён", 1, 15, 218, 340, 44, 0)
 	connect = add("BUTTON", "Подключить", 0x10000|0xB, 95, 270, 180, 180, 101)
 	settingsNote = add("STATIC", "Версия "+version, 1, 15, 525, 340, 28, 0)
@@ -726,6 +727,7 @@ func main() {
 	}
 	font = makeFont(15, 400)
 	headFont = makeFont(22, 600)
+	brandFont = makeFont(44, 600)
 	createRougeControls()
 
 	if locked {

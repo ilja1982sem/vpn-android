@@ -23,5 +23,5 @@
     <string name="rouge_settings_failed">Could not save settings.</string>
     <string name="rouge_brand" translatable="false">rouge</string>
     <string name="rouge_suffix" translatable="false">vpn</string>
-    <string name="rouge_slogan" translatable="false">Freedom in one touch.</string>
+    <string name="rouge_slogan" translatable="false">Freedom in One Touch</string>
 </resources>

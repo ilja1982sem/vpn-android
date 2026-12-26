@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const version = "0.3.11-pilot"
+const version = "0.3.12"
 const coreVersion = "26.11.9"
 const coreURL = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip"
 const coreHash = "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d"

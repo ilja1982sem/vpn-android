@@ -122,6 +122,33 @@ def wait_ui(label, click=False, timeout=60, selected=False):
     report("ui_missing", label=label, click=click, selected=selected, nodes=last_nodes[:35])
     raise RuntimeError(f"UI state missing: {label} (click={click}, selected={selected})")
 
+def assert_rouge_footer(settings_open, version):
+    expected = "rouge_version" if settings_open else "rouge_slogan"
+    absent = "rouge_slogan" if settings_open else "rouge_version"
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        adb("shell", "uiautomator", "dump", "/sdcard/rouge-ci.xml", timeout=15)
+        tree = ET.fromstring(adb("shell", "cat", "/sdcard/rouge-ci.xml"))
+        nodes = {n.get("resource-id", "").rsplit("/", 1)[-1]: n for n in tree.iter("node")
+                 if n.get("package") == PKG}
+        if expected in nodes and absent not in nodes:
+            label = nodes[expected].get("text", "")
+            if settings_open:
+                assert_stage("settings_plain_version", label.endswith(version) and "pilot" not in label.lower())
+                anchor = nodes.get("rouge_check")
+            else:
+                assert_stage("home_slogan", label == "Freedom in One Touch")
+                assert_stage("home_brand", nodes.get("rouge_brand") is not None
+                             and nodes["rouge_brand"].get("text") == "rouge vpn")
+                anchor = nodes.get("vpn_toggle")
+            assert_stage(expected + "_bottom", anchor is not None and
+                         int(re.findall(r"\d+", nodes[expected].get("bounds", ""))[1]) >=
+                         int(re.findall(r"\d+", anchor.get("bounds", ""))[3]))
+            return
+        time.sleep(1)
+    raise AssertionError("incorrect footer visibility: " + expected)
+
+
 def keystore(path, alias):
     run(["keytool", "-genkeypair", "-keystore", path, "-storepass", "android",
          "-keypass", "android", "-alias", alias, "-keyalg", "RSA", "-keysize", "2048",
@@ -389,6 +416,8 @@ def main():
     report("android_ready", sdk=adb("shell","getprop","ro.build.version.sdk").strip())
     apks=[p for p in APK_DIR.rglob("*.apk") if "x86_64" in p.name]
     if len(apks)!=1: raise RuntimeError("Expected one x86_64 debug APK")
+    badging = run(["aapt2", "dump", "badging", apks[0]])
+    version = re.search(r"versionName='([^']+)'", badging).group(1)
     fixture=Fixture()
     key=BASE/"ci.jks"
     try:
@@ -405,6 +434,7 @@ def main():
         fixture.start()
         install(BASE/"shared.apk",fresh=True)
         assert_stage("no_vpn_before_connect",not probe())
+        assert_rouge_footer(False, version)
         connect_vpn()
         verify_identity(fixture,"shared_install","legacy-fixture")
         disconnect_vpn()
@@ -412,11 +442,13 @@ def main():
         # UI selections are persisted, not just visually swapped. The full mode must
         # route a synthetic Russian domain through the same shared VLESS identity.
         wait_ui("Настройки", click=True)
+        assert_rouge_footer(True, version)
         wait_ui("Все сайты через VPN", click=True)
         wait_ui("Все сайты через VPN", selected=True)
         wait_ui("Тёмная тема", click=True)
         wait_ui("Тёмная тема", selected=True)
         wait_ui("Закрыть настройки", click=True)
+        assert_rouge_footer(False, version)
         adb("shell", "am", "force-stop", PKG)
         adb("shell", "am", "start", "-W", "-n", ACT)
         wait_ui("Подключить")

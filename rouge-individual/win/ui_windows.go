@@ -89,10 +89,10 @@ func refreshUI() {
 	if navHome == 0 {
 		return
 	}
-	for _, h := range []uintptr{header, title, sub, connect, status, settingsNote, navSettings} {
+	for _, h := range []uintptr{header, title, sub, connect, status, navSettings} {
 		show(h, page == 0)
 	}
-	for _, h := range []uintptr{settingsTitle, navHome, toggle, modeLabel, lightThemeButton, themeButton, diagnostics} {
+	for _, h := range []uintptr{settingsTitle, navHome, toggle, modeLabel, lightThemeButton, themeButton, diagnostics, settingsNote} {
 		show(h, page == 2)
 	}
 	caption := updateCaption()
