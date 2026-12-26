@@ -91,9 +91,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.13"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.14"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.13" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.14" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -118,7 +118,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	checkUpdateRequest = func(context.Context,string,bool)(*releaseManifest,error) {
 		attempts++
 		if attempts == 1 { return nil,errors.New("test manifest unavailable") }
-		return &releaseManifest{Code:versionCode+1,Name:"0.3.13"},nil
+		return &releaseManifest{Code:versionCode+1,Name:"0.3.14"},nil
 	}
 	drainResult := func() {
 		select {
@@ -136,7 +136,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	}
 	click(121)
 	drainResult()
-	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.13" {
+	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.14" {
 		t.Fatal("retry did not expose the new version")
 	}
 }

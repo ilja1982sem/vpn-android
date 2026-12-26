@@ -4,6 +4,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"errors"
 	_ "embed"
 	"fmt"
 	"os"
@@ -65,13 +66,61 @@ func running() bool {
 	}
 	return false
 }
-func write(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if e := os.WriteFile(tmp, data, 0600); e != nil {
-		return e
+const replaceTimeout = 30 * time.Second
+
+// Windows can keep an executable mapped briefly after its app mutex disappears.
+// Access denied, sharing violation and lock violation can all be transient here.
+// Never delete the installed file first: leave it usable if replacement fails.
+func retryableReplace(err error) bool {
+	return errors.Is(err, syscall.Errno(5)) ||
+		errors.Is(err, syscall.Errno(32)) ||
+		errors.Is(err, syscall.Errno(33)) ||
+		errors.Is(err, syscall.Errno(1224)) // ERROR_USER_MAPPED_FILE
+}
+
+func replaceStagedFile(tmp, path string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil {
+			return nil
+		}
+		if !retryableReplace(err) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("Windows не освободила файл %s; прежний файл сохранён: %w", filepath.Base(path), err)
+		}
+		time.Sleep(min(250*time.Millisecond, remaining))
 	}
+}
+
+func writeWithTimeout(path string, data []byte, timeout time.Duration) error {
+	// Stage in the same directory for atomic replacement. A unique name avoids
+	// collisions with a failed earlier installation or competing setup process.
+	f, err := os.CreateTemp(filepath.Dir(path), ".rouge-install-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
 	defer os.Remove(tmp)
-	return os.Rename(tmp, path)
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return replaceStagedFile(tmp, path, timeout)
+}
+
+func write(path string, data []byte) error {
+	return writeWithTimeout(path, data, replaceTimeout)
 }
 func shortcuts(dir string, remove bool) error {
 	// A fixed PowerShell command; paths are passed in environment variables, never interpolated into code.
@@ -131,7 +180,7 @@ func install(dir, exe string) error {
 			return e
 		}
 	}
-	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.12"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
+	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.13"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
 		if e = reg(r[0], r[1]); e != nil {
 			return e
 		}
@@ -253,7 +302,7 @@ func main() {
 			msg("Обновление требует существующей установки.", 0x10)
 			return
 		}
-		for i := 0; i < 60 && running(); i++ {
+		for i := 0; i < 180 && running(); i++ {
 			time.Sleep(250 * time.Millisecond)
 		}
 		if running() {
@@ -279,7 +328,7 @@ func main() {
 		c(k, "MoveFileExW", w(filepath.Dir(exe)), 0, 4)
 		return
 	}
-	if msg("Установить Rouge VPN 0.3.12?\nWindows 10/11 x64.", 0x24) != 6 {
+	if msg("Установить Rouge VPN 0.3.13?\nWindows 10/11 x64.", 0x24) != 6 {
 		return
 	}
 	token := activation.Token(exe)

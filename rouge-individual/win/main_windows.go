@@ -643,8 +643,10 @@ func main() {
 		box(0, "Не удалось создать блокировку запуска")
 		return
 	}
-	defer call(k, "CloseHandle", mutex)
+	// Keep the original instance marker until the process exits, not just
+	// until the GUI loop returns. The OS closes the handle at process teardown.
 	if me == syscall.Errno(183) {
+		call(k, "CloseHandle", mutex)
 		existing := call(u, "FindWindowW", w("RougeVPNWindow"), 0)
 		if existing != 0 {
 			call(u, "ShowWindow", existing, 9)
