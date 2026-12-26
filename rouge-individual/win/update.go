@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const versionCode = 310
+const versionCode = 311
 const maxInstaller = 80 << 20
 const manifestLimit = 16 << 10
 
@@ -92,38 +92,43 @@ func updateClient(useProxy bool) *http.Client {
 		return errors.New("Переадресация обновления запрещена")
 	}}
 }
-func updateGet(ctx context.Context, base, file string, useProxy bool) (*http.Response, error) {
+func updateRequest(ctx context.Context, base, file string) (*http.Request, error) {
 	u, e := url.Parse(base)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(base, "/") {
+	if e != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(base, "/") {
 		return nil, errors.New("Некорректный адрес обновления")
 	}
 	req, e := http.NewRequestWithContext(ctx, "GET", base+file, nil)
-	if e != nil {
-		return nil, e
+	if e != nil { return nil, e }
+	if file == "latest.json" {
+		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Pragma", "no-cache")
 	}
+	return req, nil
+}
+func updateGet(ctx context.Context, base, file string, useProxy bool) (*http.Response, error) {
+	req, e := updateRequest(ctx, base, file)
+	if e != nil { return nil, e }
 	return updateClient(useProxy).Do(req)
 }
-func checkRelease(ctx context.Context, base string, useProxy bool) (*releaseManifest, error) {
-	r, e := updateGet(ctx, base, "latest.json", useProxy)
-	if e != nil {
-		return nil, e
-	}
+func checkReleaseWith(ctx context.Context, base string, client *http.Client, key ed25519.PublicKey, installed int) (*releaseManifest, error) {
+	req, e := updateRequest(ctx, base, "latest.json")
+	if e != nil { return nil, e }
+	r, e := client.Do(req)
+	if e != nil { return nil, e }
 	defer r.Body.Close()
-	if r.StatusCode == 404 {
-		return nil, nil
-	}
+	// A provisioned channel must have a manifest. 404 is a failed check,
+	// not evidence that the installed version is current.
 	if r.StatusCode != 200 {
 		return nil, fmt.Errorf("HTTP %d", r.StatusCode)
 	}
 	b, e := io.ReadAll(io.LimitReader(r.Body, manifestLimit+1))
-	if e != nil {
-		return nil, e
-	}
+	if e != nil { return nil, e }
+	return parseRelease(b, key, installed)
+}
+func checkRelease(ctx context.Context, base string, useProxy bool) (*releaseManifest, error) {
 	key, e := hex.DecodeString(updateKey)
-	if e != nil {
-		return nil, e
-	}
-	return parseRelease(b, key, versionCode)
+	if e != nil { return nil, e }
+	return checkReleaseWith(ctx, base, updateClient(useProxy), key, versionCode)
 }
 func verifyInstaller(path string, m releaseManifest) error {
 	f, e := os.Open(path)

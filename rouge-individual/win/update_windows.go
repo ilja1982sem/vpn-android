@@ -12,41 +12,53 @@ import (
 	"time"
 )
 
-func startUpdateCheck(manual bool) {
+const updatePollInterval = 5 * time.Minute
+
+// Owned by the GUI thread. Preserve a verified release across transient errors;
+// never treat a failed HTTP/signature check as "no update".
+var updateCheckFailed, updateCheckPending bool
+var checkUpdateRequest = checkRelease
+
+func startUpdateCheck(immediate bool) {
 	if updateBase == "" {
-		if manual {
-			box(hwnd, "Используйте персональную ссылку для обновления.")
-		}
+		return // synthetic/unprovisioned builds have no authenticated release channel
+	}
+	if busy || locked && !connected {
+		return // never bypass the persistent network guard
+	}
+	if updateChecking {
+		if immediate { updateCheckPending = true }
 		return
 	}
-	if busy || updateChecking || locked && !connected {
-		return
-	}
-	useProxy := connected
+	base, useProxy := updateBase, connected
 	updateChecking = true
+	updateCheckFailed = false
 	refreshUI()
+	check := checkUpdateRequest
 	go func() {
-		ctx, c := context.WithTimeout(context.Background(), 20*time.Second)
-		defer c()
-		m, e := checkRelease(ctx, updateBase, useProxy)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		m, e := check(ctx, base, useProxy)
 		post(func() {
 			updateChecking = false
-			if e == nil {
-				release = m
-			}
+			updateCheckFailed = e != nil
+			if e == nil { release = m }
 			refreshUI()
-			if manual {
-				if e != nil {
-					box(hwnd, "Проверка обновлений: "+e.Error())
-				} else if m == nil {
-					box(hwnd, "Новых подписанных обновлений нет.")
-				}
-			}
+			pending := updateCheckPending
+			updateCheckPending = false
+			if pending { startUpdateCheck(false) }
 		})
 	}()
 }
+func updateCaption() string {
+	if release != nil { return "Обновить до "+release.Name }
+	if updateChecking { return "Проверка обновлений…" }
+	if updateCheckFailed { return "Не удалось проверить · повторить" }
+	if updateBase == "" { return "Обновление по персональной ссылке" }
+	return ""
+}
 func runUpdate() {
-	if updateBase == "" || busy || release == nil || locked && !connected {
+	if updateBase == "" || busy || updateChecking || release == nil || locked && !connected {
 		return
 	}
 	m := *release

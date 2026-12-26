@@ -95,22 +95,21 @@ func refreshUI() {
 	for _, h := range []uintptr{settingsTitle, navHome, toggle, modeLabel, lightThemeButton, themeButton, diagnostics} {
 		show(h, page == 2)
 	}
-	show(updateButton, page == 2 && release != nil)
+	caption := updateCaption()
+	show(updateButton, page == 2 && caption != "")
 	show(unlockButton, page == 2 && locked && !connected)
 	canChangeMode := !connected && !busy && !locked
 	enable(toggle, canChangeMode)
 	enable(modeLabel, canChangeMode)
 	enable(diagnostics, connected && !busy)
 	enable(unlockButton, !busy)
-	enable(updateButton, !busy && !updateChecking && (!locked || connected))
-	if release != nil {
-		text(updateButton, "Обновить до "+release.Name)
-	}
+	enable(updateButton, !busy && !updateChecking && (!locked || connected) && (release != nil || updateCheckFailed || updateBase == ""))
+	if caption != "" { text(updateButton, caption) }
 	states := map[uintptr]string{
 		connect: fmt.Sprint(connected, busy, currentButtonText(connect)),
 		toggle: fmt.Sprint(settings.Full, canChangeMode), modeLabel: fmt.Sprint(settings.Full, canChangeMode),
 		lightThemeButton: fmt.Sprint(settings.Dark), themeButton: fmt.Sprint(settings.Dark),
-		updateButton: fmt.Sprint(release, busy, updateChecking), status: fmt.Sprint(connected),
+		updateButton: fmt.Sprint(release, busy, updateChecking, updateCheckFailed), status: fmt.Sprint(connected),
 	}
 	for h, state := range states {
 		if h != 0 && paintStates[h] != state {

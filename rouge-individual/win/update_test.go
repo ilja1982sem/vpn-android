@@ -1,6 +1,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"errors"
+	"strconv"
+	"time"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -127,4 +135,59 @@ func TestRejectLegacyManifest(t *testing.T) {
 	if _, e := parseRelease(b, pub, 300); e == nil {
 		t.Fatal("legacy release accepted as personal")
 	}
+}
+
+
+// Use verified TLS with a disposable signed response. An unavailable channel
+// must produce an error, never a false "already up to date" result.
+func TestUpdateHTTPSManifest(t *testing.T) {
+	m, pub, _ := signedFixture(t)
+	for _, status := range []int{200,404,503} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+			if r.URL.Path!="/latest.json" || r.Header.Get("Cache-Control")!="no-cache" {
+				w.WriteHeader(400); return
+			}
+			w.WriteHeader(status)
+			if status==200 { _=json.NewEncoder(w).Encode(m) }
+		}))
+		got,err:=checkReleaseWith(context.Background(),srv.URL+"/",srv.Client(),pub,300)
+		if status==200 {
+			if err!=nil || got==nil || got.Code!=301 { t.Fatal("signed HTTPS manifest",err) }
+			current,err:=checkReleaseWith(context.Background(),srv.URL+"/",srv.Client(),pub,301)
+			if err!=nil || current!=nil { t.Fatal("current version",err) }
+		} else if err==nil || got!=nil { t.Fatalf("HTTP %d hidden",status) }
+		srv.Close()
+	}
+}
+
+// Opt-in release CI only: production *public verification metadata* is supplied
+// by the existing root signer. No client credentials, or execution of downloaded
+// installers. Verify the exact live HTTPS manifest, signature and binary bytes.
+func TestPublishedWindowsUpdate(t *testing.T) {
+	raw:=os.Getenv("ROUGE_TEST_EXPECTED_UPDATE")
+	if raw=="" { t.Skip("live update verification is release-CI only") }
+	expected,err:=strconv.Atoi(raw)
+	if err!=nil || expected<1 { t.Fatal("bad expected version") }
+	channel:=os.Getenv("UPDATE_CHANNEL")
+	key,err:=hex.DecodeString(os.Getenv("UPDATE_KEY"))
+	if err!=nil || len(key)!=ed25519.PublicKeySize || !releaseHash.MatchString(channel) {
+		t.Fatal("invalid public verification metadata")
+	}
+	base:=fmt.Sprintf("https://5.10.223.24:8443/rouge-individual-windows/%s/",channel)
+	ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
+	defer cancel()
+	m,err:=checkReleaseWith(ctx,base,updateClient(false),key,expected-1)
+	if err!=nil {
+		var uerr *url.Error
+		if errors.As(err,&uerr) { t.Fatalf("published HTTPS request failed: %T",uerr.Err) }
+		if strings.HasPrefix(err.Error(),"HTTP ") { t.Fatalf("published manifest: %s",err.Error()) }
+		t.Fatalf("published manifest validation failed (%T)",err)
+	}
+	if m==nil || m.Code!=expected { t.Fatal("published version does not match expected code") }
+	current,err:=checkReleaseWith(ctx,base,updateClient(false),key,expected)
+	if err!=nil || current!=nil { t.Fatal("unexpected update for current installed version") }
+	file,err:=downloadRelease(ctx,base,t.TempDir(),*m,false)
+	if err!=nil { t.Fatalf("published installer verification failed (%T)",err) }
+	if err=verifyInstaller(file,*m); err!=nil { t.Fatal("published installer SHA-256 mismatch") }
+	t.Logf("Verified live signed Windows update %s (%d); installer SHA-256 matches",m.Name,m.Code)
 }

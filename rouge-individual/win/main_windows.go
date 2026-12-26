@@ -306,7 +306,7 @@ func runConnect() {
 			text(status, "VPN подключён")
 			text(output, "Внешний IPv4 подтверждён: "+endpoint+"\r\nKill Switch: правила WFP установлены.")
 			apply()
-			startUpdateCheck(false)
+			startUpdateCheck(true)
 		})
 		go func() {
 			<-d
@@ -378,6 +378,8 @@ func runDisconnect(closeWindow bool) {
 			apply()
 			if closeWindow {
 				call(u, "DestroyWindow", hwnd)
+			} else {
+				startUpdateCheck(true)
 			}
 		})
 	}()
@@ -492,6 +494,7 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			page = 2
 			refreshUI()
 			call(u, "SetFocus", navHome)
+			startUpdateCheck(true)
 		case 113, 126:
 			if !connected && !busy && !locked {
 				settings.Full = wp&0xffff == 113
@@ -504,8 +507,14 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 			savePrefs()
 			refreshUI()
 		case 121:
-			if !busy && release != nil {
-				runUpdate()
+			if !busy && !updateChecking && (!locked || connected) {
+				if release != nil {
+					runUpdate()
+				} else if updateCheckFailed {
+					startUpdateCheck(true)
+				} else if updateBase == "" {
+					box(hwnd, "Канал обновлений не настроен. Установите актуальную версию по вашей персональной ссылке.")
+				}
 			}
 		case 122:
 			if !busy && locked && !connected {
@@ -735,7 +744,7 @@ func main() {
 		startUpdateCheck(false)
 	}
 	go func() {
-		t := time.NewTicker(6 * time.Hour)
+		t := time.NewTicker(updatePollInterval)
 		defer t.Stop()
 		for range t.C {
 			post(func() { startUpdateCheck(false) })

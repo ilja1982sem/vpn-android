@@ -3,6 +3,9 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"time"
 	"bytes"
 	"encoding/binary"
 	"os"
@@ -56,8 +59,11 @@ func TestRougeSettingsControls(t *testing.T) {
 		t.Fatal("home must show only connection and settings controls")
 	}
 	click(112)
-	if visible(connect) || !visible(toggle) || !visible(modeLabel) || !visible(diagnostics) || visible(updateButton) || visible(unlockButton) {
+	if visible(connect) || !visible(toggle) || !visible(modeLabel) || !visible(diagnostics) || !visible(updateButton) || visible(unlockButton) {
 		t.Fatal("settings panel visibility mismatch")
+	}
+	if currentButtonText(updateButton)!="Обновление по персональной ссылке" {
+		t.Fatal("unprovisioned update channel is hidden")
 	}
 	click(126)
 	click(115)
@@ -75,9 +81,9 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.11"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.12"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.11" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.12" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
@@ -88,6 +94,40 @@ func TestRougeSettingsControls(t *testing.T) {
 	click(110)
 	if !visible(connect) || visible(unlockButton) || visible(updateButton) {
 		t.Fatal("close settings did not return to home")
+	}
+	// The actual menu event starts a check even if the app has been running
+	// since before the release. A failure is visible and the button retries.
+	connected, locked, busy, release = false, false, false, nil
+	oldBase, oldCheck := updateBase, checkUpdateRequest
+	defer func() {
+		updateBase, checkUpdateRequest = oldBase, oldCheck
+		updateChecking, updateCheckFailed, updateCheckPending = false, false, false
+	}()
+	updateBase = "https://example.invalid/channel/"
+	attempts := 0
+	checkUpdateRequest = func(context.Context,string,bool)(*releaseManifest,error) {
+		attempts++
+		if attempts == 1 { return nil,errors.New("test manifest unavailable") }
+		return &releaseManifest{Code:versionCode+1,Name:"0.3.12"},nil
+	}
+	drainResult := func() {
+		select {
+		case result := <-updates: result()
+		case <-time.After(5*time.Second): t.Fatal("update check did not complete")
+		}
+	}
+	click(112)
+	if !updateChecking || !visible(updateButton) || currentButtonText(updateButton)!="Проверка обновлений…" || call(u,"IsWindowEnabled",updateButton)!=0 {
+		t.Fatal("opening settings did not show an in-progress update check")
+	}
+	drainResult()
+	if !updateCheckFailed || !visible(updateButton) || call(u,"IsWindowEnabled",updateButton)==0 {
+		t.Fatal("network error was silently hidden")
+	}
+	click(121)
+	drainResult()
+	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.12" {
+		t.Fatal("retry did not expose the new version")
 	}
 }
 

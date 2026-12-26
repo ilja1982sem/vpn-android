@@ -35,24 +35,24 @@ jobs:
           set -euo pipefail
           echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           # The deployed 2.3.19 Android source is unchanged in the Windows
-          # icon patch. Only skip it if the exact previously tested/deployed
+          # updater patch. Only skip it if the exact previously tested/deployed
           # baseline and narrow patch scope can be proved.
-          baseline=d046da853554ee2a7e77dae21476530d23fc64bb
+          baseline=92030f30d69186346f25cef26b58e6c2ec511d33
           windows_only=false
           if git merge-base --is-ancestor "$baseline" HEAD; then
             windows_only=true
             while IFS= read -r path; do
               case "$path" in
-                .github/workflows/rouge-release-candidate.yml|rouge-individual/win/core.go|rouge-individual/win/update.go|rouge-individual/win/main_windows.go|rouge-individual/win/ui_windows.go|rouge-individual/win/ui_windows_test.go|rouge-individual/win/rouge.ico|rouge-individual/win/rouge-icon.svg|rouge-individual/win/render_icon.py|rouge-individual/win/installer/main_windows.go|rouge-individual/win/installer/icon_windows_test.go|rouge-individual/win/installer/rouge.ico) ;;
+                .github/workflows/rouge-release-candidate.yml|rouge-individual/win/core.go|rouge-individual/win/update.go|rouge-individual/win/update_windows.go|rouge-individual/win/update_test.go|rouge-individual/win/main_windows.go|rouge-individual/win/ui_windows.go|rouge-individual/win/ui_windows_test.go|rouge-individual/win/rouge.ico|rouge-individual/win/rouge-icon.svg|rouge-individual/win/render_icon.py|rouge-individual/win/installer/main_windows.go|rouge-individual/win/installer/icon_windows_test.go|rouge-individual/win/installer/rouge.ico) ;;
                 *) windows_only=false ;;
               esac
             done < <(git diff --name-only --no-renames "$baseline" HEAD)
           fi
           if [[ "$windows_only" == true ]]; then
-            for run in 51845199845 51845199839; do
+            for run in 51948245500 51948245499; do
               gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_sha+" "+.conclusion' | grep -Fx "$baseline success"
             done
-            echo "Windows-only icon patch: retain the tested and deployed Android 2.3.19 release."
+            echo "Windows-only updater patch: retain the tested and deployed Android 2.3.19 release."
           fi
           echo "windows_only=$windows_only" >> "$GITHUB_OUTPUT"
 
@@ -283,6 +283,10 @@ jobs:
           $profile.outbounds[0].streamSettings.tlsSettings.serverName = '5.10.223.24'
           [IO.File]::WriteAllText((Join-Path $PWD 'profile.json'), ($profile | ConvertTo-Json -Depth 30 -Compress), [Text.UTF8Encoding]::new($false))
           if ($env:UPDATE_KEY -notmatch '^[a-f0-9]{64}$' -or $env:UPDATE_CHANNEL -notmatch '^[a-f0-9]{64}$') { throw 'Invalid public update metadata' }
+          $env:ROUGE_TEST_EXPECTED_UPDATE = '310'
+          go test -count=1 -v -run '^TestPublishedWindowsUpdate$' .
+          if ($LASTEXITCODE) { throw 'Existing production update channel is not usable' }
+          Remove-Item Env:ROUGE_TEST_EXPECTED_UPDATE
           $flags = "-s -w -H windowsgui -X main.updateKey=$env:UPDATE_KEY -X main.releaseChannel=$env:UPDATE_CHANNEL"
           go build -trimpath -ldflags $flags -o installer/payload.exe .
           if ($LASTEXITCODE) { throw 'GUI build failed' }
@@ -293,7 +297,7 @@ jobs:
           Get-FileHash $dest -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-0.3.10-activation-template-no-vpn-credentials
+          name: windows-0.3.11-activation-template-no-vpn-credentials
           path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
           if-no-files-found: error
           retention-days: 7
@@ -306,6 +310,17 @@ jobs:
     timeout-minutes: 60
     environment: production
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rouge-windows-public-verification-metadata
+          path: ${{ runner.temp }}/rouge-public
       - name: Wait for independent tests on the verified source commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -341,7 +356,7 @@ jobs:
           path: release/android
       - uses: actions/download-artifact@v4
         with:
-          name: windows-0.3.10-activation-template-no-vpn-credentials
+          name: windows-0.3.11-activation-template-no-vpn-credentials
           path: release/windows
       - name: Stage artifacts on VPS and activate only the root-approved pilot
         shell: bash
@@ -377,7 +392,17 @@ jobs:
             [[ "${#apks[@]}" -eq 1 ]]
             timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
           fi
-          { printf '%s\n' '{"versionCode":310,"versionName":"0.3.10"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
+          { printf '%s\n' '{"versionCode":311,"versionName":"0.3.11"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
           timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null | tee "$work/activation.log"
           grep -Fx "ROUGE_PERSONAL_UPDATES_PASS; no Xray restart" "$work/activation.log"
           echo "Personal updates published. Existing download links are unchanged."
+      - name: Verify published signed manifest and installer via the client HTTP stack
+        working-directory: rouge-individual/win
+        shell: bash
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/rouge-public/rouge-public-metadata.json"
+          export UPDATE_KEY="$(jq -er .windowsPublicKey "$metadata")"
+          export UPDATE_CHANNEL="$(jq -er .windowsChannel "$metadata")"
+          export ROUGE_TEST_EXPECTED_UPDATE=311
+          go test -count=1 -v -run '^TestPublishedWindowsUpdate$' .
