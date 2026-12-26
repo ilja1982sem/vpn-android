@@ -36,7 +36,7 @@ jobs:
           echo "tested_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           # Only skip Android when a previously tested/deployed baseline
           # and narrow Windows-only patch scope can be proved.
-          baseline=b28646efc7ea17b68d63cfc31e55d0788c11e7e4
+          baseline=028a807b0fd3e9ab3af8a0eb298fd38fad60db7f
           windows_only=false
           if git merge-base --is-ancestor "$baseline" HEAD; then
             windows_only=true
@@ -48,7 +48,7 @@ jobs:
             done < <(git diff --name-only --no-renames "$baseline" HEAD)
           fi
           if [[ "$windows_only" == true ]]; then
-            for run in 51990595890 51990595826; do
+            for run in 52002946200 52002946182; do
               gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_sha+" "+.conclusion' | grep -Fx "$baseline success"
             done
             echo "Windows-only updater patch: retain the tested and deployed Android release."
@@ -282,7 +282,7 @@ jobs:
           $profile.outbounds[0].streamSettings.tlsSettings.serverName = '5.10.223.24'
           [IO.File]::WriteAllText((Join-Path $PWD 'profile.json'), ($profile | ConvertTo-Json -Depth 30 -Compress), [Text.UTF8Encoding]::new($false))
           if ($env:UPDATE_KEY -notmatch '^[a-f0-9]{64}$' -or $env:UPDATE_CHANNEL -notmatch '^[a-f0-9]{64}$') { throw 'Invalid public update metadata' }
-          $env:ROUGE_TEST_EXPECTED_UPDATE = '314'
+          $env:ROUGE_TEST_EXPECTED_UPDATE = '315'
           go test -count=1 -v -run '^TestPublishedWindowsUpdate$' .
           if ($LASTEXITCODE) { throw 'Existing production update channel is not usable' }
           Remove-Item Env:ROUGE_TEST_EXPECTED_UPDATE
@@ -296,7 +296,7 @@ jobs:
           Get-FileHash $dest -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-0.3.15-activation-template-no-vpn-credentials
+          name: windows-0.3.16-activation-template-no-vpn-credentials
           path: ${{ runner.temp }}/Rouge-VPN-Setup-activation-template.exe
           if-no-files-found: error
           retention-days: 7
@@ -355,7 +355,7 @@ jobs:
           path: release/android
       - uses: actions/download-artifact@v4
         with:
-          name: windows-0.3.15-activation-template-no-vpn-credentials
+          name: windows-0.3.16-activation-template-no-vpn-credentials
           path: release/windows
       - name: Stage artifacts on VPS and activate only the root-approved pilot
         shell: bash
@@ -391,7 +391,7 @@ jobs:
             [[ "${#apks[@]}" -eq 1 ]]
             timeout 300s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-android-v1 < "${apks[0]}"
           fi
-          { printf '%s\n' '{"versionCode":315,"versionName":"0.3.15"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
+          { printf '%s\n' '{"versionCode":316,"versionName":"0.3.16"}'; cat "$win"; } | timeout 180s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-windows-v1
           timeout 900s ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" rouge-release-activate-v1 </dev/null | tee "$work/activation.log"
           grep -Fx "ROUGE_PERSONAL_UPDATES_PASS; no Xray restart" "$work/activation.log"
           echo "Personal updates published. Existing download links are unchanged."
@@ -403,5 +403,5 @@ jobs:
           metadata="$RUNNER_TEMP/rouge-public/rouge-public-metadata.json"
           export UPDATE_KEY="$(jq -er .windowsPublicKey "$metadata")"
           export UPDATE_CHANNEL="$(jq -er .windowsChannel "$metadata")"
-          export ROUGE_TEST_EXPECTED_UPDATE=315
+          export ROUGE_TEST_EXPECTED_UPDATE=316
           go test -count=1 -v -run '^TestPublishedWindowsUpdate$' .

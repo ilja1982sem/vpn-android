@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"rouge-vpn-windows/activation"
 	"syscall"
 	"testing"
 	"time"
@@ -101,4 +102,43 @@ func TestUpdateWaitsForLockedExecutableAndKeepsOldFileOnTimeout(t *testing.T) {
 		t.Fatal("successful update left a staging file")
 	}
 	t.Log("real locked Windows executable: timeout preserves old file, delayed exit allows replacement")
+}
+
+
+func TestUninstallRemovesPersonalIdentityAndKeepsUnrelatedFile(t *testing.T) {
+	dir := t.TempDir()
+	old := "12345678-1234-4234-8234-123456789abc"
+	if err := activation.Save(dir, old); err != nil { t.Fatal(err) }
+	for _, name := range []string{"RougeVPN.exe", "Uninstall.exe", "rouge.ico", "unrelated.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil { t.Fatal(err) }
+	}
+	if err := removeInstalledFiles(dir); err != nil { t.Fatal(err) }
+	for _, name := range []string{"identity.uuid", "RougeVPN.exe", "Uninstall.exe", "rouge.ico"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("owned file survives uninstall: %s (%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unrelated.txt")); err != nil { t.Fatal(err) }
+	if err := activation.Save(dir, "87654321-4321-4321-8321-cba987654321"); err != nil {
+		t.Fatalf("personal reinstall refused: %v", err)
+	}
+}
+
+func TestOrphanedIdentityCanBeReplacedOnlyAfterUninstall(t *testing.T) {
+	dir := t.TempDir()
+	old := "12345678-1234-4234-8234-123456789abc"
+	next := "87654321-4321-4321-8321-cba987654321"
+	if err := activation.Save(dir, old); err != nil { t.Fatal(err) }
+	for _, name := range []string{"RougeVPN.exe", "Uninstall.exe"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil { t.Fatal(err) }
+		if orphanedIdentity(dir) { t.Fatalf("existing %s ignored", name) }
+		if err := replaceOrphanedIdentity(dir, old, next); err == nil { t.Fatal("installed key replaced") }
+		if got, err := activation.Load(dir); err != nil || got != old { t.Fatal("old identity changed", err) }
+		if err := os.Remove(path); err != nil { t.Fatal(err) }
+	}
+	if !orphanedIdentity(dir) { t.Fatal("fully removed installation not recognized") }
+	if err := replaceOrphanedIdentity(dir, next, old); err == nil { t.Fatal("unexpected saved key replaced") }
+	if err := replaceOrphanedIdentity(dir, old, next); err != nil { t.Fatal(err) }
+	if got, err := activation.Load(dir); err != nil || got != next { t.Fatal("new identity not saved", err) }
 }

@@ -180,7 +180,7 @@ func install(dir, exe string) error {
 			return e
 		}
 	}
-	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.15"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
+	for _, r := range [][2]string{{"DisplayName", "Rouge VPN"}, {"DisplayVersion", "0.3.16"}, {"Publisher", "Rouge VPN"}, {"InstallLocation", dir}, {"DisplayIcon", filepath.Join(dir, iconFilename(icon))}, {"UninstallString", `"` + filepath.Join(dir, "Uninstall.exe") + `" --uninstall`}} {
 		if e = reg(r[0], r[1]); e != nil {
 			return e
 		}
@@ -202,6 +202,18 @@ func remove(dir string) error {
 			return e
 		}
 	}
+	if err := removeInstalledFiles(dir); err != nil {
+		return err
+	}
+	_ = os.Remove(dir)
+	if e := cmd("reg.exe", "delete", regkey, "/f", "/reg:64"); e != nil {
+		return e
+	}
+	return nil
+}
+// removeInstalledFiles removes only files owned by Rouge. Settings and logs
+// outside the installation directory are not affected.
+func removeInstalledFiles(dir string) error {
 	files := []string{"RougeVPN.exe", "rouge.ico", "Uninstall.exe"}
 	// Retain older content-addressed icons over upgrades (pinned shortcuts
 	// may refer to them), but remove our own exact filenames on uninstall.
@@ -235,12 +247,36 @@ func remove(dir string) error {
 			return e
 		}
 	}
-	_ = os.Remove(dir)
-	if e := cmd("reg.exe", "delete", regkey, "/f", "/reg:64"); e != nil {
-		return e
+	// Deinstallation, unlike an update, must discard the personal activation.
+	if err := os.Remove(filepath.Join(dir, "identity.uuid")); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
+
+// Prior releases left identity.uuid behind after uninstall. Only recover a
+// fully uninstalled application; never overwrite another installed identity.
+func orphanedIdentity(dir string) bool {
+	for _, name := range []string{"RougeVPN.exe", "Uninstall.exe"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+func replaceOrphanedIdentity(dir, old, id string) error {
+	if !activation.Valid(old) || !activation.Valid(id) || !orphanedIdentity(dir) {
+		return errors.New("Прежняя установка не удалена полностью.")
+	}
+	stored, err := activation.Load(dir)
+	if err != nil || stored != old {
+		return errors.New("Сохранённый ключ изменился; повторите установку.")
+	}
+	// Stage atomically, retaining the old file if Windows refuses replacement.
+	return write(filepath.Join(dir, "identity.uuid"), []byte(id))
+}
+
 func main() {
 	exe, e := os.Executable()
 	if e != nil {
@@ -272,7 +308,7 @@ func main() {
 			msg("Сначала выйдите из Rouge VPN.", 0x30)
 			return
 		}
-		if msg("Удалить Rouge VPN? Локальные настройки и журналы в AppData сохранятся.", 0x24) != 6 {
+		if msg("Удалить Rouge VPN и персональный ключ с этого компьютера? Локальные настройки и журналы в AppData сохранятся.", 0x24) != 6 {
 			return
 		}
 		tmp, er := os.MkdirTemp("", "rouge-uninstall-")
@@ -328,7 +364,7 @@ func main() {
 		c(k, "MoveFileExW", w(filepath.Dir(exe)), 0, 4)
 		return
 	}
-	if msg("Установить Rouge VPN 0.3.15?\nWindows 10/11 x64.", 0x24) != 6 {
+	if msg("Установить Rouge VPN 0.3.16?\nWindows 10/11 x64.", 0x24) != 6 {
 		return
 	}
 	token := activation.Token(exe)
@@ -354,8 +390,21 @@ func main() {
 			return
 		}
 		if old != "" && old != id {
-			msg("Уже установлен другой персональный ключ.", 0x10)
-			return
+			if !orphanedIdentity(dir) {
+				msg("Уже установлен другой персональный ключ. Сначала удалите Rouge VPN.", 0x10)
+				return
+			}
+			if msg("Найден ключ от прежней удалённой установки. Использовать новый персональный ключ?", 0x24) != 6 {
+				return
+			}
+			if running() {
+				msg("Закройте Rouge VPN перед активацией.", 0x10)
+				return
+			}
+			if err = replaceOrphanedIdentity(dir, old, id); err != nil {
+				msg("Не удалось заменить прежний ключ: "+err.Error(), 0x10)
+				return
+			}
 		}
 		if old == "" {
 			if err = activation.Save(dir, id); err != nil {
