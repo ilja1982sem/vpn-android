@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const versionCode = 313
+const versionCode = 314
 const maxInstaller = 80 << 20
 const manifestLimit = 16 << 10
 

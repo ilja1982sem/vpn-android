@@ -85,6 +85,22 @@ func show(h uintptr, yes bool) {
 
 var paintStates = map[uintptr]string{}
 
+// Stack only currently offered service actions just above the version, with
+// no reserved gap when the update or emergency recovery action is absent.
+func layoutSettingsActions(hasUpdate, hasUnlock bool) {
+	actions := []uintptr{diagnostics}
+	if hasUpdate { actions = append(actions, updateButton) }
+	if hasUnlock { actions = append(actions, unlockButton) }
+	for i, h := range actions {
+		b := logicalControls[h]
+		y := logicalControls[settingsNote].y - 20 - 60 - (len(actions)-1-i)*72
+		if b.y == y { continue }
+		b.y = y
+		logicalControls[h] = b
+		call(u, "SetWindowPos", h, 0, uintptr(px(b.x)), uintptr(px(b.y)), uintptr(px(b.width)), uintptr(px(b.height)), 0x14)
+	}
+}
+
 func refreshUI() {
 	if navHome == 0 {
 		return
@@ -96,8 +112,10 @@ func refreshUI() {
 		show(h, page == 2)
 	}
 	caption := updateCaption()
-	show(updateButton, page == 2 && caption != "")
-	show(unlockButton, page == 2 && locked && !connected)
+	hasUpdate, hasUnlock := caption != "", locked && !connected
+	if page == 2 { layoutSettingsActions(hasUpdate, hasUnlock) }
+	show(updateButton, page == 2 && hasUpdate)
+	show(unlockButton, page == 2 && hasUnlock)
 	canChangeMode := !connected && !busy && !locked
 	enable(toggle, canChangeMode)
 	enable(modeLabel, canChangeMode)
@@ -306,6 +324,22 @@ func drawNavGlyph(dc uintptr, cx, cy int32, id uint32, c uintptr, p colors) {
 	}
 	vectorIcon(dc, cx, cy, px(24), c, id)
 }
+func settingsBorder(id uint32, p colors) (uintptr, int) {
+	chosen := (id == 113 && settings.Full) || (id == 126 && !settings.Full) ||
+		(id == 114 && settings.Dark) || (id == 115 && !settings.Dark)
+	if chosen { return p.accent, 2 }
+	return p.line, 1
+}
+
+func logoOutline(p colors) uintptr {
+	// Blend a fine neutral frame into the existing background (COLORREF BGR).
+	var result uintptr
+	for _, shift := range []uint{0,8,16} {
+		result |= (((p.bg>>shift)&255)*3/4 + ((p.line>>shift)&255)/4) << shift
+	}
+	return result
+}
+
 func drawButton(d *drawItem) {
 	if d == nil {
 		return
@@ -314,12 +348,20 @@ func drawButton(d *drawItem) {
 	p := palette()
 	fill(dc, r, p.bg)
 	c := p.fg
-	if d.state&4 != 0 {
+	if d.state&4 != 0 && (d.id == 101 || d.id == 110 || d.id == 112) {
 		c = p.muted
-	}
+	} // settings text keeps its contrast; native disabled semantics are unchanged
 	cx, cy := (r.left+r.right)/2, (r.top+r.bottom)/2
 	v := func(n int) int32 { return int32(px(n)) }
 	switch d.id {
+	case 130: // home logo: original multiresolution artwork, no glow or fill
+		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
+			inset := int32(px(1)*n)
+			glyphShape(h, rect{b.left+inset,b.top+inset,b.right-inset,b.bottom-inset},
+				logoOutline(p),p.bg,px(1)*n,false,px(20)*n)
+		})
+		size := px(60)
+		call(u, "DrawIconEx", dc, uintptr(cx-int32(size)/2), uintptr(cy-int32(size)/2), loadHeaderIcon(), uintptr(size), uintptr(size), 0, 0, 3)
 	case 101:
 		bc := uintptr(0x00381dc8)
 		if connected {
@@ -349,23 +391,12 @@ func drawButton(d *drawItem) {
 			}
 		})
 	default:
-		surface := p.bg
-		if hotControl == d.hwnd && d.state&4 == 0 {
-			surface = hoverSurface(p)
-		}
-		chosen := (d.id == 113 && settings.Full) || (d.id == 126 && !settings.Full) ||
-			(d.id == 114 && settings.Dark) || (d.id == 115 && !settings.Dark)
-		stroke := p.line
-		if chosen || d.id == 102 || d.id == 121 || d.id == 122 {
-			stroke = p.accent
-		}
-		if chosen { surface = p.selected }
-		// Selection is conveyed by a high-contrast border and surface, not red text.
+		stroke, width := settingsBorder(d.id, p)
+		// The selected state changes only the border. Every interior is the
+		// window background, regardless of selection, hover or availability.
 		smoothGlyph(dc, r, func(h uintptr, b rect, n int) {
 			inset := int32(px(2)*n)
-			width := px(1)*n
-			if chosen { width = px(2)*n }
-			glyphShape(h, rect{b.left+inset,b.top+inset,b.right-inset,b.bottom-inset}, stroke,surface,width,false,px(14)*n)
+			glyphShape(h, rect{b.left+inset,b.top+inset,b.right-inset,b.bottom-inset}, stroke,p.bg,px(width)*n,false,px(14)*n)
 		})
 		if d.id == 113 || d.id == 126 {
 			first := "Все сайты"
@@ -603,4 +634,4 @@ func refreshDiagnosticScroll() {
 	call(u, "ShowScrollBar", output, 1, uintptr(visible))
 }
 
-func loadHeaderIcon() uintptr { return loadIconAt(px(40)) }
+func loadHeaderIcon() uintptr { return loadIconAt(px(60)) }

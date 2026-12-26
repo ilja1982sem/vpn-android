@@ -420,14 +420,14 @@ func add(class, caption string, style uint32, x, y, cx, cy int, id uintptr) uint
 }
 func rescaleControls() {
 	oldFont, oldHead, oldBrand := font, headFont, brandFont
-	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(44, 600)
+	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(36, 600)
 	for h, b := range logicalControls {
 		call(u, "SetWindowPos", h, 0, uintptr(px(b.x)), uintptr(px(b.y)), uintptr(px(b.width)), uintptr(px(b.height)), 0x14)
 		f := font
 		if h == title { f = brandFont } else if h == settingsTitle { f = headFont }
 		call(u, "SendMessageW", h, 0x30, f, 1)
 	}
-	call(u, "SendMessageW", header, 0x170, loadIconAt(px(40)), 0)
+	call(u, "InvalidateRect", header, 0, 0)
 	call(u, "SendMessageW", hwnd, 0x80, 0, loadIconAt(px(16)))
 	call(u, "SendMessageW", hwnd, 0x80, 1, loadIconAt(px(32)))
 	call(g, "DeleteObject", oldFont)
@@ -583,9 +583,8 @@ func makeFont(size int, weight uintptr) uintptr {
 func createRougeControls() {
 	// One centered home screen, with a single settings entry in the upper right.
 	navSettings = add("BUTTON", "Настройки", 0x10000|0xB, 312, 13, 36, 36, 112)
-	header = add("STATIC", "", 3|0x200, 165, 65, 40, 40, 0)
-	call(u, "SendMessageW", header, 0x170, loadHeaderIcon(), 0)
-	title = add("STATIC", "rouge vpn", 1, 15, 119, 340, 62, 0)
+	header = add("STATIC", "", 0xD, 151, 49, 68, 68, 130) // owner-drawn, 60px logo and fine outline
+	title = add("STATIC", "Rouge VPN", 1, 15, 124, 340, 52, 0)
 	call(u, "SendMessageW", title, 0x30, brandFont, 1)
 	sub = add("STATIC", "Freedom in One Touch", 1, 15, 525, 340, 28, 0)
 	status = add("STATIC", "VPN отключён", 1, 15, 218, 340, 44, 0)
@@ -600,9 +599,9 @@ func createRougeControls() {
 	modeLabel = add("BUTTON", "Зарубежные сайты через VPN", 0x10000|0xB, 189, 80, 158, 60, 126)
 	lightThemeButton = add("BUTTON", "Светлая тема", 0x10000|0xB, 23, 152, 158, 60, 115)
 	themeButton = add("BUTTON", "Тёмная тема", 0x10000|0xB, 189, 152, 158, 60, 114)
-	diagnostics = add("BUTTON", "Проверить подключение", 0x10000|0xB, 23, 224, 324, 60, 102)
-	updateButton = add("BUTTON", "Обновить", 0x10000|0xB, 23, 296, 324, 60, 121)
-	unlockButton = add("BUTTON", "Снять блокировку", 0x10000|0xB, 23, 368, 324, 60, 122)
+	diagnostics = add("BUTTON", "Проверить подключение", 0x10000|0xB, 23, 445, 324, 60, 102)
+	updateButton = add("BUTTON", "Обновить", 0x10000|0xB, 23, 373, 324, 60, 121)
+	unlockButton = add("BUTTON", "Снять блокировку", 0x10000|0xB, 23, 301, 324, 60, 122)
 
 }
 
@@ -729,7 +728,7 @@ func main() {
 	}
 	font = makeFont(15, 400)
 	headFont = makeFont(22, 600)
-	brandFont = makeFont(44, 600)
+	brandFont = makeFont(36, 600)
 	createRougeControls()
 
 	if locked {

@@ -38,7 +38,7 @@ func TestRougeSettingsControls(t *testing.T) {
 		call(u, "DestroyWindow", hwnd)
 		hwnd = 0
 	}()
-	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(44, 600)
+	font, headFont, brandFont = makeFont(15, 400), makeFont(22, 600), makeFont(36, 600)
 	defer call(g, "DeleteObject", font)
 	defer func() {
 		call(g, "DeleteObject", headFont)
@@ -65,7 +65,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	if currentButtonText(sub) != "Freedom in One Touch" || currentButtonText(settingsNote) != "Версия "+version || strings.Contains(strings.ToLower(version), "pilot") {
 		t.Fatal("slogan or plain version mismatch")
 	}
-	if logicalControls[sub].y != logicalControls[settingsNote].y || logicalControls[title].height < 44 || call(u, "SendMessageW", title, 0x31, 0, 0) != brandFont || call(u, "SendMessageW", settingsTitle, 0x31, 0, 0) != headFont {
+	if currentButtonText(title) != "Rouge VPN" || logicalControls[header].width != 68 || logicalControls[sub].y != logicalControls[settingsNote].y || logicalControls[title].height < 44 || call(u, "SendMessageW", title, 0x31, 0, 0) != brandFont || call(u, "SendMessageW", settingsTitle, 0x31, 0, 0) != headFont {
 		t.Fatal("brand font or footer layout mismatch")
 	}
 	click(112)
@@ -75,8 +75,13 @@ func TestRougeSettingsControls(t *testing.T) {
 	if currentButtonText(updateButton)!="Обновление по персональной ссылке" {
 		t.Fatal("unprovisioned update channel is hidden")
 	}
+	if logicalControls[diagnostics].y != 373 || logicalControls[updateButton].y != 445 {
+		t.Fatal("service actions are not stacked above the version")
+	}
+	assertFlatSettings(t)
 	click(126)
 	click(115)
+	assertFlatSettings(t)
 	if settings.Full || settings.Dark {
 		t.Fatal("routing/theme selection did not change")
 	}
@@ -91,13 +96,16 @@ func TestRougeSettingsControls(t *testing.T) {
 	if settings.Full || call(u, "IsWindowEnabled", toggle) != 0 {
 		t.Fatal("routing selection changed during connection")
 	}
-	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.14"}
+	release = &releaseManifest{Code: versionCode + 1, Name: "0.3.15"}
 	refreshUI()
-	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.14" {
+	if !visible(updateButton) || currentButtonText(updateButton) != "Обновить до 0.3.15" {
 		t.Fatal("conditional update button missing")
 	}
 	connected, locked = false, true
 	refreshUI()
+	if logicalControls[diagnostics].y != 301 || logicalControls[updateButton].y != 373 || logicalControls[unlockButton].y != 445 {
+		t.Fatal("emergency recovery must fit in the lower action group")
+	}
 	if !visible(unlockButton) || call(u, "IsWindowEnabled", updateButton) != 0 {
 		t.Fatal("emergency recovery or update lock missing")
 	}
@@ -118,7 +126,7 @@ func TestRougeSettingsControls(t *testing.T) {
 	checkUpdateRequest = func(context.Context,string,bool)(*releaseManifest,error) {
 		attempts++
 		if attempts == 1 { return nil,errors.New("test manifest unavailable") }
-		return &releaseManifest{Code:versionCode+1,Name:"0.3.14"},nil
+		return &releaseManifest{Code:versionCode+1,Name:"0.3.15"},nil
 	}
 	drainResult := func() {
 		select {
@@ -136,8 +144,49 @@ func TestRougeSettingsControls(t *testing.T) {
 	}
 	click(121)
 	drainResult()
-	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.14" {
+	if updateCheckFailed || release==nil || currentButtonText(updateButton)!="Обновить до 0.3.15" {
 		t.Fatal("retry did not expose the new version")
+	}
+	release = nil
+	refreshUI()
+	if visible(updateButton) || logicalControls[diagnostics].y != 445 {
+		t.Fatal("no empty update slot when the installed version is current")
+	}
+}
+
+// Draw real settings controls to a disposable Windows GDI bitmap. Selection
+// and hover must never change the interior color in either theme.
+func assertFlatSettings(t *testing.T) {
+	t.Helper()
+	p := palette()
+	dc := call(u, "GetDC", hwnd)
+	if dc == 0 { t.Fatal("native device context unavailable") }
+	defer call(u, "ReleaseDC", hwnd, dc)
+	mem := call(g, "CreateCompatibleDC", dc)
+	if mem == 0 { t.Fatal("native memory context unavailable") }
+	defer call(g, "DeleteDC", mem)
+	bitmap := call(g, "CreateCompatibleBitmap", dc, uintptr(px(158)), uintptr(px(60)))
+	if bitmap == 0 { t.Fatal("native settings bitmap unavailable") }
+	defer call(g, "DeleteObject", bitmap)
+	old := call(g, "SelectObject", mem, bitmap)
+	defer call(g, "SelectObject", mem, old)
+	previous := hotControl
+	defer func(){ hotControl = previous }()
+	for _, item := range []struct{ id uint32; h uintptr; chosen bool }{
+		{113, toggle, settings.Full}, {126, modeLabel, !settings.Full},
+		{114, themeButton, settings.Dark}, {115,lightThemeButton,!settings.Dark},
+	} {
+		stroke,width := settingsBorder(item.id,p)
+		if item.chosen && (stroke != p.accent || width != 2) ||
+			!item.chosen && (stroke != p.line || width != 1) {
+			t.Fatal("selection must be border only")
+		}
+		hotControl = item.h
+		drawButton(&drawItem{id:item.id,hwnd:item.h,dc:mem,r:rect{0,0,int32(px(158)),int32(px(60))}})
+		// Sample away from text and the rounded border.
+		if sample := call(g,"GetPixel",mem,uintptr(px(12)),uintptr(px(12))); sample != p.bg {
+			t.Fatalf("button %d interior = %#x, expected %#x",item.id,sample,p.bg)
+		}
 	}
 }
 

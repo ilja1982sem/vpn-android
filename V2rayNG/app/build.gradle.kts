@@ -13,8 +13,8 @@ android {
         applicationId = "net.mariweb.vpn"
         minSdk = 24
         targetSdk = 37
-        versionCode = 760
-        versionName = "2.3.20"
+        versionCode = 761
+        versionName = "2.3.21"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {

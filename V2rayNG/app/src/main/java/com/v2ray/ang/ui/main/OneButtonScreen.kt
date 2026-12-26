@@ -1,10 +1,10 @@
 package com.v2ray.ang.ui.main
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -19,7 +19,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,9 +34,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,7 +65,7 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
     val secondary = if (dark) Color(0xFFC2C2C5) else Color(0xFF64646B)
     val accent = if (dark) Color(0xFFE04A61) else Rouge
     val line = if (dark) Color(0xFF7B7B81) else Color(0xFF76767E)
-    val selection = if (dark) Color(0xFF2C222D) else Color(0xFFFBE3E3)
+    val logoOutline = line.copy(alpha = 0.25f)
     val statusText = stringResource(when {
         preparing -> R.string.rouge_connecting
         !state.isRunning -> R.string.rouge_disconnected
@@ -110,51 +106,60 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
             }
         }
         if (settingsOpen) {
-            Column(
-                modifier = Modifier.weight(1f).widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(top = 20.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val modeEnabled = settings.modeEnabled(state.isRunning, preparing || stopping)
-                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RougeChoice(stringResource(R.string.rouge_all_sites), settings.full, modeEnabled,
-                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_full")) {
-                        mainViewModel.onAction(MainAction.RougeMode(true))
+            BoxWithConstraints(Modifier.weight(1f).widthIn(max = 440.dp).fillMaxWidth()) {
+                // Short screens scroll both groups rather than clipping the service actions.
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+                        .padding(top = 20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val modeEnabled = settings.modeEnabled(state.isRunning, preparing || stopping)
+                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RougeChoice(stringResource(R.string.rouge_all_sites), settings.full, modeEnabled,
+                                foreground, accent, line, Modifier.weight(1f).testTag("rouge_full")) {
+                                mainViewModel.onAction(MainAction.RougeMode(true))
+                            }
+                            RougeChoice(stringResource(R.string.rouge_foreign_sites), !settings.full, modeEnabled,
+                                foreground, accent, line, Modifier.weight(1f).testTag("rouge_split")) {
+                                mainViewModel.onAction(MainAction.RougeMode(false))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RougeChoice(stringResource(R.string.rouge_light), !dark, settings.themeEnabled,
+                                foreground, accent, line, Modifier.weight(1f).testTag("rouge_light")) {
+                                mainViewModel.onAction(MainAction.RougeTheme(false))
+                            }
+                            RougeChoice(stringResource(R.string.rouge_dark), dark, settings.themeEnabled,
+                                foreground, accent, line, Modifier.weight(1f).testTag("rouge_dark")) {
+                                mainViewModel.onAction(MainAction.RougeTheme(true))
+                            }
+                        }
                     }
-                    RougeChoice(stringResource(R.string.rouge_foreign_sites), !settings.full, modeEnabled,
-                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_split")) {
-                        mainViewModel.onAction(MainAction.RougeMode(false))
+                    Column(Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RougeChoice(stringResource(R.string.rouge_check), null, state.isRunning && !state.isTesting && !stopping,
+                            foreground, accent, line, Modifier.fillMaxWidth().testTag("rouge_check")) {
+                            mainViewModel.onAction(MainAction.RougeCheck)
+                        }
+                        if (settings.showCheck && state.isRunning) {
+                            val summary = if (state.isTesting || result == null) stringResource(R.string.rouge_checking)
+                                else if (result.delayMillis < 0) stringResource(R.string.rouge_unavailable)
+                                else if (result.ipAddress.isNullOrBlank()) stringResource(R.string.rouge_ip_unknown)
+                                else stringResource(R.string.rouge_ip_result, result.ipAddress)
+                            Text(summary, color = secondary, modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        settings.release?.let { release ->
+                            RougeChoice(
+                                if (settings.updating) stringResource(R.string.rouge_download_progress, settings.progress)
+                                else stringResource(R.string.rouge_update, release.name),
+                                null, settings.updateEnabled, foreground, accent, line,
+                                Modifier.fillMaxWidth().testTag("rouge_update")
+                            ) { mainViewModel.onAction(MainAction.RougeUpdate) }
+                        }
                     }
-                }
-                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RougeChoice(stringResource(R.string.rouge_light), !dark, settings.themeEnabled,
-                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_light")) {
-                        mainViewModel.onAction(MainAction.RougeTheme(false))
-                    }
-                    RougeChoice(stringResource(R.string.rouge_dark), dark, settings.themeEnabled,
-                        foreground, accent, line, selection, Modifier.weight(1f).testTag("rouge_dark")) {
-                        mainViewModel.onAction(MainAction.RougeTheme(true))
-                    }
-                }
-                RougeChoice(stringResource(R.string.rouge_check), null, state.isRunning && !state.isTesting && !stopping,
-                    foreground, accent, line, selection, Modifier.fillMaxWidth().testTag("rouge_check")) {
-                    mainViewModel.onAction(MainAction.RougeCheck)
-                }
-                if (settings.showCheck && state.isRunning) {
-                    val summary = if (state.isTesting || result == null) stringResource(R.string.rouge_checking)
-                        else if (result.delayMillis < 0) stringResource(R.string.rouge_unavailable)
-                        else if (result.ipAddress.isNullOrBlank()) stringResource(R.string.rouge_ip_unknown)
-                        else stringResource(R.string.rouge_ip_result, result.ipAddress)
-                    Text(summary, color = secondary, modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-                }
-                settings.release?.let { release ->
-                    RougeChoice(
-                        if (settings.updating) stringResource(R.string.rouge_download_progress, settings.progress)
-                        else stringResource(R.string.rouge_update, release.name),
-                        null, settings.updateEnabled, foreground, accent, line, selection,
-                        Modifier.fillMaxWidth().testTag("rouge_update")
-                    ) { mainViewModel.onAction(MainAction.RougeUpdate) }
                 }
             }
             Text(stringResource(R.string.rouge_version, BuildConfig.VERSION_NAME), color = secondary,
@@ -165,29 +170,22 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
                     Modifier.align(Alignment.Center).fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Image(painterResource(R.drawable.rouge_launcher), contentDescription = null,
-                        modifier = Modifier.size(72.dp))
-                    Spacer(Modifier.height(12.dp))
-                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        // Double the standard 32sp headline, reducing it only when the screen is narrow.
-                        // Let the label wrap naturally at enlarged accessibility font scales.
-                        val brandSize = minOf(64f, maxWidth.value / 5.2f)
-                        val brand = stringResource(R.string.rouge_brand)
-                        val suffix = stringResource(R.string.rouge_suffix)
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(brand) }
-                                append(" ")
-                                withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(suffix) }
-                            },
-                            color = foreground,
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = brandSize.sp, lineHeight = (brandSize * 1.18f).sp
-                            ),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().testTag("rouge_brand")
-                        )
+                    Box(
+                        Modifier.size(96.dp).border(1.dp, logoOutline, RoundedCornerShape(22.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(painterResource(R.drawable.rouge_launcher), contentDescription = null,
+                            modifier = Modifier.size(88.dp))
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.rouge_brand) + " " + stringResource(R.string.rouge_suffix),
+                        color = foreground,
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 43.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().testTag("rouge_brand")
+                    )
                     Spacer(Modifier.height(44.dp))
                     Text(statusText, color = if (healthy) {
                         if (dark) Color(0xFF72D7AF) else ConnectedGreen
@@ -225,36 +223,25 @@ fun OneButtonScreen(mainViewModel: MainViewModel, preparing: Boolean, stopping: 
 
 @Composable
 private fun RougeChoice(label: String, chosen: Boolean?, enabled: Boolean,
-                        foreground: Color, accent: Color, line: Color, selection: Color, modifier: Modifier,
+                        foreground: Color, accent: Color, line: Color, modifier: Modifier,
                         onClick: () -> Unit) {
-    val borderColor = if (chosen == false) line else accent
+    val borderColor = if (chosen == true) accent else line
     val shape = RoundedCornerShape(8.dp)
-    if (chosen != null) {
-        // Mutually exclusive choices have real radio-selection semantics, without
-        // requiring a visible radio icon. Android accessibility and UIAutomator
-        // can inspect their checked/selected state on the same clickable node.
-        Box(
-            modifier = modifier.heightIn(min = 60.dp)
-                .clip(shape)
-                .background(if (chosen) selection else Color.Transparent)
-                .border(if (chosen) 2.dp else 1.dp, borderColor, shape)
-                .selectable(selected = chosen, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(label, color = if (enabled) foreground else foreground.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
-        }
+    // Keep the native radio/button semantics and the disabled state. The
+    // selected border is the only persistent appearance difference.
+    val interaction = if (chosen != null) {
+        Modifier.selectable(selected = chosen, enabled = enabled, role = Role.RadioButton, onClick = onClick)
     } else {
-        OutlinedButton(
-            onClick = onClick, enabled = enabled,
-            modifier = modifier.heightIn(min = 60.dp),
-            shape = shape, border = BorderStroke(1.dp, borderColor),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground,
-                disabledContentColor = foreground.copy(alpha = 0.72f)),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-        ) {
-            Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
-        }
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = modifier.heightIn(min = 60.dp)
+            .clip(shape)
+            .border(if (chosen == true) 2.dp else 1.dp, borderColor, shape)
+            .then(interaction)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = foreground, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
     }
 }

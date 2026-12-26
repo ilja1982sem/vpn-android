@@ -136,10 +136,14 @@ def assert_rouge_footer(settings_open, version):
             if settings_open:
                 assert_stage("settings_plain_version", label.endswith(version) and "pilot" not in label.lower())
                 anchor = nodes.get("rouge_check")
+                chosen = nodes.get("rouge_dark")
+                assert_stage("settings_actions_below_choices", anchor is not None and chosen is not None and
+                             int(re.findall(r"\d+", anchor.get("bounds", ""))[1]) >=
+                             int(re.findall(r"\d+", chosen.get("bounds", ""))[3]))
             else:
                 assert_stage("home_slogan", label == "Freedom in One Touch")
                 assert_stage("home_brand", nodes.get("rouge_brand") is not None
-                             and nodes["rouge_brand"].get("text") == "rouge vpn")
+                             and nodes["rouge_brand"].get("text") == "Rouge VPN")
                 anchor = nodes.get("vpn_toggle")
             assert_stage(expected + "_bottom", anchor is not None and
                          int(re.findall(r"\d+", nodes[expected].get("bounds", ""))[1]) >=
